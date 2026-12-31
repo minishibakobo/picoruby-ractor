@@ -15,8 +15,7 @@ NOT_HERE = %w[Ractor#receive_if Ractor._require].freeze
 # what every object answers and a wrapper has to answer itself, what CRuby inherits, and the inside of the gems
 HERE_ONLY = /[#.](?:==|eql\?|hash|object_id|equal\?|allocate|to_s|inspect|new)\z/
 INSIDE = %w[Ractor::ActiveObject.inherited Ractor::ActiveObject::Proxy.active_object_class Ractor::Pipeline.worker_loop
-            Ractor::Pipeline.token_pools Ractor::Pipeline::Stages#stages Picobrick::RactorServer#accept_loop
-            Picobrick::RactorServer.accept Picobrick::RactorServer.serve].freeze
+            Ractor::Pipeline.token_pools Ractor::Pipeline::Stages#stages].freeze
 # `r.<<(obj, move: true)`: rbs has << as another name of send. And mruby names the keyword of receive otherwise here
 SHAPE_APART = %w[Ractor#<< Ractor::Port#<< Ractor::Port#receive].freeze
 
@@ -24,13 +23,11 @@ loader = RBS::EnvironmentLoader.new
 Dir["#{ROOT}/gems/*/sig"].each { |dir| loader.add(path: Pathname(dir)) }
 env = RBS::Environment.from_loader(loader).resolve_type_names
 builder = RBS::DefinitionBuilder.new(env: env)
-own = env.class_decls.keys.select do |name|
-  name.to_s.start_with?('::Ractor') || name.to_s == '::Picobrick::RactorServer'
-end
+own = env.class_decls.keys.select { |name| name.to_s.start_with?('::Ractor') }
 
 probe = Tempfile.new(['signatures', '.rb'])
 probe.write(<<~RUBY)
-  %w[ractor-sharing ractor-active-object ractor-pipeline ractor picobrick-ractor].each { |f| begin; require f; rescue LoadError; end }
+  %w[ractor-sharing ractor-active-object ractor-pipeline ractor].each { |f| begin; require f; rescue LoadError; end }
   def shape(m) = (m.parameters.map { |kind, name| [kind.to_s, name.to_s] } rescue nil)
   #{own.map { |n| n.to_s.delete_prefix('::') }.inspect}.each do |path|
     c = begin; path.split("::").inject(Object) { |a, b| a.const_get(b) }; rescue NameError; next; end

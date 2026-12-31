@@ -32,6 +32,7 @@
 | wasmに関わる所 | `quality:wasm` |
 | 環境で結果が変わる振る舞い | `quality:lint` |
 | CRubyとの違い | `quality:compat` |
+| `examples/picobrick-ractor` | `quality:settings`（その中の`web`） |
 | 公開するメソッド、`sig/`、文書のコード例 | `quality:types`（rbs、rdoc、steepのgemが要る） |
 
 テストの最後には、成功した数と、飛ばした数と理由が出ます。
@@ -63,7 +64,7 @@ ruby compat/bootstraptest.rb /path/to/test_ractor.rb /path/to/ruby ../picoruby/b
 | CRubyと比べる | `speed:compare` |
 | Ractorなしの書き方と比べる | `speed:worth` |
 | Fiber、Task、Ractorを比べる | `speed:which`。1件の重さの表は`bench/worth/when.rb` |
-| サーバ | `speed:http`（wrkが要る）、`speed:websocket` |
+| サーバ | `speed:http`（wrkが要る）、`speed:websocket`。[picobrick-ractor](../examples/picobrick-ractor)の表は`speed:picobrick`（wrkが要る） |
 | 大きな表を渡す | `speed:share` |
 | 長く動かす | `load:ractors`、`load:server`（wrkが要る） |
 | [ビルド](build.md#wasm)のwasmの表 | `speed:wasm` |
@@ -107,6 +108,8 @@ MRUBY_CONFIG="$PWD/../picoruby-ractor/build_config/targets/esp32.rb" rake ractor
 ## PicoRubyの版を上げるとき
 
 動きが変わった所は、テストが見つけます。`mrb_type`の行が変わっていると、ビルドがエラーで止まるので、`object_types.rb`を合わせます。`quality:test`、`quality:settings`、`quality:lint`、`quality:compat`、`quality:wasm`を回し、文書の`bfe79ff`と、それを使って書いた例と数字を直します。`safe_gems`のgemは、Cのソースに`static`な状態が増えていないかを見ます。
+
+picobrickの版を上げるときは、`examples/picobrick-ractor/mrbgem.rake`のコミットとファイルのSHA-256、`build_config/`のコミットを合わせます。合わないと、ビルドが止まります。
 
 ## 分かっている弱点
 

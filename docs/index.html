@@ -150,7 +150,8 @@ rake</code></pre>
 </dl>
 <h3>ほかのディレクトリ</h3>
 <dl class="map">
-<div><dt>gems/picoruby-ractor-*/</dt><dd><code>sharing</code>はCの置き場とRubyの2段。<code>socket</code>と<code>picobrick</code>は、元のgemを変えずに外から足す形。<code>active-object</code>と<code>pipeline</code>は<a href="https://github.com/ko1">ko1</a>さんのgemの写し</dd></div>
+<div><dt>gems/picoruby-ractor-*/</dt><dd><code>sharing</code>はCの置き場とRubyの2段。<code>socket</code>は、元のgemを変えずに外から足す形。<code>active-object</code>と<code>pipeline</code>は<a href="https://github.com/ko1">ko1</a>さんのgemの写し</dd></div>
+<div><dt>examples/</dt><dd>使い方の見本。<code>picobrick-ractor/</code>はmrbgemで、picobrickのクラスを開き直す。テストは<code>quality:settings</code>の<code>web</code>が流す</dd></div>
 <div><dt>build_config/</dt><dd><code>host.rb</code>がふだんのビルド。<code>targets/</code>は、環境変数を使わない書き方の見本と、一覧を作るだけの設定</dd></div>
 <div><dt>test/</dt><dd>テストを流す道具と、説明、型、一覧を実物に突き合わせる道具。gemのテストは各gemの<code>test/</code></dd></div>
 <div><dt>compat/、cruby/</dt><dd>CRubyと同じプログラムを動かして比べる道具と、CRubyに足す<code>Ractor.supports?</code></dd></div>

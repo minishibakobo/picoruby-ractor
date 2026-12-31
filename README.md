@@ -76,7 +76,7 @@ sudo apt-get install git ruby rake gcc make
 このリポジトリとPicoRubyを隣に並べて、ビルドします。取ってくる物は合わせて約1 GB、ビルドは4コアの機械で1分ほどです。
 
 ```sh
-git clone https://github.com/bash0C7/picoruby-ractor
+git clone https://github.com/minishibakobo/picoruby-ractor
 git clone https://github.com/picoruby/picoruby
 cd picoruby
 git checkout bfe79ff14051f0820415361abd3821a69392cfed   # 動作を確かめた版
@@ -85,7 +85,7 @@ MRUBY_CONFIG="$PWD/../picoruby-ractor/build_config/host.rb" rake all
 build/ractor/bin/picoruby ../picoruby-ractor/examples/01_first.rb
 ```
 
-最初に`6765`と`[2, 4, 6]`が出れば動いています。続く英語の文は、見本がわざと起こした例外です。自分のプログラムは、最後の行のファイル名を替えて動かします。ほかの見本は[examples/](examples)にあります。
+最初に`6765`と`[2, 4, 6]`が出れば動いています。続く英語の文は、見本がわざと起こした例外です。自分のプログラムは、最後の行のファイル名を替えて動かします。ほかの見本は[examples/](examples)にあります。応用の見本は、Webサーバの[picobrick](https://github.com/minishibakobo/picobrick)を、アプリを書き換えずに速くする[picobrick-ractor](examples/picobrick-ractor)です。
 
 ## 自分のビルドに入れる
 
@@ -129,7 +129,6 @@ CRubyのRactorと同じ制限があります。例えば、グローバル変数
 | `picoruby-ractor-active-object` | 専用のRactorの中で動くオブジェクトを作る`ActiveObject`、`ActorHash`、`Future` |
 | `picoruby-ractor-pipeline` | 工程をつないで並列に流す`Pipeline` |
 | `picoruby-ractor-socket` | Ractorの中で使えるソケット |
-| `picoruby-ractor-picobrick` | 1接続を1つのRactorがさばくWebサーバ。[picobrick](https://github.com/minishibakobo/picobrick)の上で動く |
 
 `active-object`と`pipeline`は、Koichi Sasadaさんの[ractor-sharing](https://github.com/ko1/ractor-sharing)と[ractor-pipeline](https://github.com/ko1/ractor-pipeline)を移植したものです。`sharing`は、書き方をractor-sharingに合わせて新しく書きました。
 

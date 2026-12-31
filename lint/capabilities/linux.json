@@ -57,14 +57,15 @@
     "pack": true,
     "parallel": true,
     "picobrick": false,
+    "picobrick_ractor": true,
     "picorubyvm": false,
     "picotest": false,
     "picotest_parallel": true,
+    "proc_binding": false,
     "proc_ext": true,
     "process": true,
     "ractor": true,
     "ractor_active_object": true,
-    "ractor_picobrick": true,
     "ractor_pipeline": true,
     "ractor_sharing": true,
     "ractor_socket": true,
@@ -273,11 +274,10 @@
     "Picobrick::RackEnv",
     "Picobrick::RackEnv::Errors",
     "Picobrick::RackEnv::Input",
-    "Picobrick::RactorServer",
-    "Picobrick::RactorServer::Connection",
     "Picobrick::Request",
     "Picobrick::Response",
     "Picobrick::Server",
+    "Picobrick::Server::TCPServer",
     "Picotest",
     "Picotest::BasicObject",
     "Picotest::Double",
@@ -506,16 +506,6 @@
       "compile",
       "eval",
       "new"
-    ],
-    "Picobrick": [
-      "reason_phrase"
-    ],
-    "Picobrick::RactorServer": [
-      "new"
-    ],
-    "Picobrick::Response": [
-      "head",
-      "write"
     ],
     "Picotest::Runner": [
       "new"

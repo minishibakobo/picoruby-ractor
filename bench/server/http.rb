@@ -2,7 +2,7 @@
 #   SHAPE  task     Tasks for everything, one for each connection
 #          awake    as task, with one more Task that only passes on: the main VM never sleeps
 #          conn     a Task accepts; one Ractor for each connection reads, works and writes
-#          accept   as conn, but a Ractor accepts (Picobrick::RactorServer)
+#          accept   as conn, but a Ractor accepts (examples/picobrick-ractor)
 #          work     Tasks accept, read and write; 4 Ractors do the work, a message there and one back for each request
 #          stages   a Ractor reads, another works, a third writes; the socket goes round with each request
 #          spread   as stages, with one more idle Ractor for each connection: on 3 VMs, three for each put all the
@@ -14,7 +14,6 @@ require "json"
 require "ractor"
 require "ractor-socket"
 require "picobrick"
-require "picobrick-ractor"
 
 class << TCPServer # picobrick listens with a backlog of 5
   alias __new new
@@ -81,7 +80,10 @@ module Picobrick
   end
 
   class ConnServer < WaitingServer
-    def spawn_connection(client) = RactorServer.serve(client, @app, OPTIONS)
+    def spawn_connection(client)
+      @copy ||= dup.tap { |server| server.instance_variable_set(:@listener, nil) }
+      Ractor.new(@copy) { |server| server.serve(Ractor.receive) }.send(client, move: true)
+    end
   end
 
   # Each of the stages of one connection. What goes on is [socket, ..], moved.
@@ -129,9 +131,6 @@ module Picobrick
   end
 end
 
-# picobrick leaves these open to changes, which other Ractors then may not read
-Ractor.make_shareable(Picobrick::REASONS)
-Ractor.make_shareable(Picobrick::Response::OWN_HEADERS)
 options = { port: PORT.to_i, **OPTIONS }
 case SHAPE
 when "task", "awake"
@@ -139,7 +138,7 @@ when "task", "awake"
   Picobrick::WaitingServer.new(app: ->(r) { [200, TEXT, Work.answer(work, r.path)] }, **options).start
 when "conn", "accept"
   app = Ractor.shareable_lambda { |r| [200, TEXT, Work.answer(work, r.path)] }
-  Picobrick.const_get(SHAPE == "conn" ? "ConnServer" : "RactorServer").new(app: app, **options).start
+  Picobrick.const_get(SHAPE == "conn" ? "ConnServer" : "Server").new(app: app, **options).start
 when "work"
   pool = (0...4).map { Ractor.new(work) { |w| while (m = Ractor.receive); port, path = m; port << Work.answer(w, path); end } }
   turn = 0

@@ -8,7 +8,9 @@
 # RACTOR_SHARE=1            frozen Strings, Arrays and Hashes are read by all Ractors in one place, not copied
 #                           (64 bits only; mruby needs patches/mruby-shared-contents.patch)
 # RACTOR_MOVED=fast         what was moved away is not checked for in every place: faster with AOT, see docs/build.md
-# RACTOR_WEB=1              sockets inside Ractors, picobrick and its Ractor server (64 bits only; needs OpenSSL)
+# RACTOR_WEB=1              sockets inside Ractors, and picobrick with a Ractor for each connection, as in
+#                           examples/picobrick-ractor (64 bits only; needs OpenSSL)
+# RACTOR_WEB=tasks          the same without the gem of that example: picobrick as it is, to compare
 # RACTOR_DEFINES='A=1 B'    more macros
 # RACTOR_SANITIZE=thread    or address,undefined
 # RACTOR_GC_STRESS=1        a full GC at every allocation; slow, for looking for bugs
@@ -49,12 +51,13 @@ MRuby::Build.new(ENV.fetch('RACTOR_TARGET', 'ractor')) do |conf|
   conf.gem gemdir: "#{here}/gems/picoruby-ractor-active-object"
   conf.gem gemdir: "#{here}/gems/picoruby-ractor-pipeline"
 
-  if ENV['RACTOR_WEB'] == '1'
+  if %w[1 tasks].include?(ENV['RACTOR_WEB'])
     require "#{here}/gems/picoruby-ractor-socket/build"
     conf.gem core: 'picoruby-socket', &RACTOR_SOCKET
     conf.gem gemdir: "#{here}/gems/picoruby-ractor-socket"
-    conf.gem github: 'minishibakobo/picobrick', checksum_hash: 'e048f5dd9bdf3a4f8c8ebeedeb37f785e8b176f2'
-    conf.gem gemdir: "#{here}/gems/picoruby-ractor-picobrick"
+    # with the picobrick command, which serves a config.ru
+    conf.gem github: 'minishibakobo/picobrick', path: 'mrbgems/picobrick-bin', checksum_hash: 'e048f5dd9bdf3a4f8c8ebeedeb37f785e8b176f2'
+    conf.gem gemdir: "#{here}/examples/picobrick-ractor" unless ENV['RACTOR_WEB'] == 'tasks'
   end
 
   # --- for the examples and the tests ---

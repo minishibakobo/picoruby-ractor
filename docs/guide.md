@@ -43,16 +43,7 @@ PicoRubyで仕事を並べる3つの方法を、このgemで測って比べた�
 
 ## サーバを作るとき
 
-`picoruby-ractor-picobrick`は、待ち受けも接続もRactorにするWebサーバです（[入れ方](build.md#ソケットとwebサーバ)）。
-
-```ruby
-require 'picobrick-ractor'
-
-app = Ractor.shareable_lambda do |request|
-  [200, { "content-type" => "text/plain" }, "hello #{request.path}\n"]
-end
-Picobrick::RactorServer.new(app: app, port: 8080).start
-```
+Webサーバなら、[picobrick-ractor](../examples/picobrick-ractor)が見本です。picobrickのサーバを、アプリの書き方を変えずに、接続ごとのRactorにします。
 
 自分で組むときに効く、このgemの性質です。
 
@@ -60,13 +51,3 @@ Picobrick::RactorServer.new(app: app, port: 8080).start
 - **受信、処理、返信を別のRactorに分けない。** 受け渡しが1件50〜180マイクロ秒増え、接続ごとに1つのRactorより速くなる重さはありませんでした（JSONで毎秒2,415件対7,679件）。
 - TaskとFiberのサーバは、暇なときの返事が最大で約4ミリ秒遅れます。メインのVMが、ソケットを約4ミリ秒ごとに見るためです。Ractorは0.1ミリ秒ほどです。
 - 1件の計算が重く混み合うと、続けて送ってくる接続が先に進み、ほかが100ミリ秒ほど待つことがあります。
-
-picobrick（`e048f5d`）とPicoRuby `bfe79ff`の組み合わせで確かめた注意点です。
-
-| | picobrickそのもの（接続ごとにTask） | `Picobrick::RactorServer` |
-|---|---|---|
-| つながったままの接続が約1,000本を超える | 新しい接続を落とす | 4,000本でも答えた |
-| 行の途中まで送って止まった接続がある | 1本でCPUを1コア使い切る | 使わない |
-| `keep_alive_timeout` | 効かない | **効かない** |
-
-止まった接続が切れずに残るので、外に公開するなら、前に置くサーバなどで時間を切ってください。

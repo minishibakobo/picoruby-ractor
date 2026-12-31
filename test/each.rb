@@ -22,7 +22,7 @@ web = Dir.mktmpdir do |dir|
   Open3.capture2e(*ARGV, "#{dir}/web.rb")[0].include?('WEB')
 end
 work = Queue.new
-Dir[File.join(__dir__, '../gems/*/test/*_test.rb')].sort.each do |file|
+Dir[File.join(__dir__, '../{gems,examples}/*/test/*_test.rb')].sort.each do |file|
   next if !web && WEB_GEMS.any? { |gem| file.include?("/#{gem}/") }
   source = File.read(file, encoding: 'UTF-8')
   klass = source[/^class (\w+)/, 1]

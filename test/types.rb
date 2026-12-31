@@ -15,7 +15,7 @@ ROOT = File.expand_path('..', __dir__)
 Dir.chdir(ROOT)
 SIGS = Dir['gems/*/sig'].sort.freeze
 # The other two are copies of upstream, with its comments
-DOCUMENTED = %w[picoruby-ractor picoruby-ractor-sharing picoruby-ractor-picobrick].freeze
+DOCUMENTED = %w[picoruby-ractor picoruby-ractor-sharing].freeze
 bad = []
 
 def run(*command, **options)

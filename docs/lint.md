@@ -9,7 +9,7 @@
 自分のアプリの`Gemfile`に足します。CRuby 3.1以上とBundlerだけで動きます。PicoRubyも、このリポジトリのビルドも要りません。
 
 ```ruby
-gem "rubocop-picoruby-ractor", github: "bash0C7/picoruby-ractor", glob: "lint/*.gemspec", require: false
+gem "rubocop-picoruby-ractor", github: "minishibakobo/picoruby-ractor", glob: "lint/*.gemspec", require: false
 ```
 
 `.rubocop.yml`を書きます。

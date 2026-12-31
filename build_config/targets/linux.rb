@@ -23,7 +23,7 @@ def ractor_on_linux(name, **settings)
     conf.gem core: 'picoruby-socket', &RACTOR_SOCKET
     conf.gem gemdir: "#{gems}/picoruby-ractor-socket"
     conf.gem github: 'minishibakobo/picobrick', checksum_hash: 'e048f5dd9bdf3a4f8c8ebeedeb37f785e8b176f2'
-    conf.gem gemdir: "#{gems}/picoruby-ractor-picobrick"
+    conf.gem gemdir: "#{gems}/../examples/picobrick-ractor"
 
     conf.gem(gemdir: "#{gems}/picoruby-ractor") { |g| g.ractor(**settings) }
     %w[sharing active-object pipeline].each { |gem| conf.gem gemdir: "#{gems}/picoruby-ractor-#{gem}" }

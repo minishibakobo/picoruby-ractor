@@ -22,12 +22,14 @@ module RactorCapabilities
     def initialize(core_sources, gems)
       @classes = {}
       @aliases = {} # Thread::Queue = ::Queue
+      @made = [] # Ractor.make_shareable(LIST), maybe for a constant of another gem
       core_sources.each { |f| scan_c(f, true) }
       gems.each do |_, c, _, safe|
         @vars = {}
         2.times { c.each { |f| scan_c(f, safe) } } # twice: a file may use the static variable of a later one
       end
       gems.each { |_, _, ruby, safe| ruby.each { |f| scan_ruby(f, safe) } }
+      @made.each { |at, constant| made_shareable(at, constant) }
     end
 
     def constants = (@classes.keys | @aliases.keys).sort
@@ -173,9 +175,20 @@ module RactorCapabilities
       else
         if node.is_a?(Prism::CallNode) && node.name == :freeze && node.receiver.is_a?(Prism::ConstantReadNode)
           entry(path.empty? ? 'Object' : path.join('::')).unshareable.delete(node.receiver.name.to_s) # LIST.freeze
+        elsif node.is_a?(Prism::CallNode) && node.name == :make_shareable && node.receiver&.slice&.delete_prefix('::') == 'Ractor'
+          constant = node.arguments&.arguments&.first
+          # with copy: true the constant stays as it is
+          @made << [path.join('::'), constant.slice.delete_prefix('::')] if constant?(constant) && node.arguments.arguments.size == 1
         end
         node.compact_child_nodes.each { |child| walk(child, path, singleton) }
       end
+    end
+
+    # As Ruby finds a constant: LIST in the scopes around the call, Response::LIST in the class of that name
+    def made_shareable(at, constant)
+      outer, _, name = constant.rpartition('::')
+      owner = outer.empty? ? owner_of(name, at) : lookup(outer, at)
+      @classes[owner].unshareable.delete(name) if owner.is_a?(String)
     end
 
     # true, false, or nil when it can not be told

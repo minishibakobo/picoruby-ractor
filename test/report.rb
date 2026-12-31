@@ -1,7 +1,7 @@
 # For run.rb, on PicoRuby, and each.rb, on CRuby.
 
 # The gems with tests that only a build with RACTOR_WEB=1 has
-WEB_GEMS = %w[picoruby-ractor-picobrick picoruby-ractor-socket].freeze
+WEB_GEMS = %w[gems/picoruby-ractor-socket examples/picobrick-ractor].freeze
 
 # Prints what the tests came to, and answers whether all is well.
 # results: what picotest counted in each class; web: whether the build has the WEB_GEMS

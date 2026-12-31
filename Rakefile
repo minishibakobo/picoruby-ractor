@@ -15,6 +15,7 @@ BUILDS = {
   'one-vm' => { 'RACTOR_VMS' => '1' },
   'fast-moves' => { 'RACTOR_MOVED' => 'fast' },
   'web' => { 'RACTOR_WEB' => '1' },
+  'web-tasks' => { 'RACTOR_WEB' => 'tasks' }, # without the gem of examples/picobrick-ractor
   'share' => { 'RACTOR_SHARE' => '1' }, # needs patches/mruby-shared-contents.patch in mruby
   'bits32' => { 'RACTOR_BITS' => '32', 'RACTOR_ALLOC' => 'estalloc', 'RACTOR_VMS' => '1', 'RACTOR_HEAP_BYTES' => '196608' },
   'asan' => { 'RACTOR_VMS' => '2', 'RACTOR_SANITIZE' => 'address,undefined' },
@@ -81,7 +82,7 @@ namespace :quality do
   desc 'The signatures, the comments and their examples, held against the binaries (needs rbs, rdoc and steep)'
   task :types do
     sh 'ruby', 'test/types.rb'
-    sh 'ruby', 'test/signatures.rb', build('web')
+    sh 'ruby', 'test/signatures.rb', build('ractor')
     sh 'ruby', 'test/documents.rb', build('ractor')
   end
 
@@ -125,6 +126,9 @@ namespace :speed do
     sh 'ruby', 'bench/server/http_run.rb', build('web'), "#{OUT}/http.jsonl", '5'
     sh 'ruby', 'bench/server/http_table.rb', "#{OUT}/http.jsonl"
   end
+
+  desc 'picobrick with the gem of examples/picobrick-ractor and without it (needs wrk)'
+  task(:picobrick) { sh 'ruby', 'bench/server/picobrick.rb', build('web'), build('web-tasks'), '5' }
 
   desc 'WebSockets and chat rooms, next to CRuby (needs gcc)'
   task websocket: OUT do

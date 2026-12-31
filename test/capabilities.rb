@@ -74,5 +74,6 @@ n = jobs.size
 4.times.map { Thread.new { while (job = (jobs.shift)); job.call; end } }.each(&:join)
 puts "#{list['target']}: #{n} checked, #{wrong.size} wrong, #{unsure.size} not told by the probe"
 unsure.size.times { puts "  (#{unsure.pop})" }
-[wrong.size, 40].min.times { puts "  #{wrong.pop}" }
+wrong = Array.new(wrong.size) { wrong.pop }
+wrong.first(40).each { |line| puts "  #{line}" }
 exit(1) unless n > 0 && wrong.empty?

@@ -76,7 +76,6 @@ conf.gem gemdir: "#{here}/gems/picoruby-ractor-pipeline"
 | `picoruby-ractor-active-object` | `ractor-active-object` |
 | `picoruby-ractor-pipeline` | `ractor-pipeline` |
 | `picoruby-ractor-socket` | `ractor-socket` |
-| `picoruby-ractor-picobrick` | `picobrick-ractor` |
 
 使い方の見本は[examples/03_sharing.rb](../examples/03_sharing.rb)です。
 
@@ -99,8 +98,9 @@ require "#{here}/gems/picoruby-ractor-socket/build"
 conf.gem core: 'picoruby-socket', &RACTOR_SOCKET
 conf.gem gemdir: "#{here}/gems/picoruby-ractor"
 conf.gem gemdir: "#{here}/gems/picoruby-ractor-socket"
-conf.gem gemdir: "#{here}/gems/picoruby-ractor-picobrick"   # Webサーバも使うとき
 ```
+
+Webサーバのpicobrickを使うなら、[picobrick-ractor](../examples/picobrick-ractor)の1行だけで、ソケットの設定も入ります。
 
 ## CのgemをRactorの中で使う
 

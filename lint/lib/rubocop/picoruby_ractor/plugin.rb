@@ -5,7 +5,7 @@ module RuboCop
     class Plugin < LintRoller::Plugin
       def about
         LintRoller::About.new(name: 'rubocop-picoruby-ractor', version: '0.1.0',
-                              homepage: 'https://github.com/bash0C7/picoruby-ractor',
+                              homepage: 'https://github.com/minishibakobo/picoruby-ractor',
                               description: 'What a program that uses Ractor may do in each environment')
       end
 
