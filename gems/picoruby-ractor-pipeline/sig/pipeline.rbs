@@ -1,0 +1,38 @@
+class Ractor
+  module Pipeline
+    class Error < StandardError
+    end
+
+    # A stage runs in `lanes` Ractors
+    module Stages
+      def pipe: (?lanes: Integer) { (untyped) -> untyped } -> self
+      def filter_pipe: (?lanes: Integer) { (untyped) -> boolish } -> self
+      def flat_pipe: (?lanes: Integer) { (untyped) -> _Each[untyped] } -> self
+      def tee: (*Branch branches) -> self
+    end
+
+    class Branch
+      include Stages
+    end
+
+    # Nothing runs until each, reduce, to_a, count, join or first
+    class Source
+      include Stages
+
+      def initialize: (_Each[untyped] source, ?batch: Integer) -> void
+      def each: () { (untyped) -> void } -> self
+      def reduce: [R] (R initial) { (R, untyped) -> R } -> R
+      def to_a: () -> Array[untyped]
+      def count: () -> Integer
+      def join: () -> self
+      def first: () -> untyped
+               | (Integer n) -> Array[untyped]
+    end
+
+    def self.stream: (_Each[untyped] source, ?batch: Integer) -> Source
+    def self.stream1: (untyped obj) -> Source
+    def self.pipe: (?lanes: Integer) { (untyped) -> untyped } -> Branch
+    def self.filter_pipe: (?lanes: Integer) { (untyped) -> boolish } -> Branch
+    def self.flat_pipe: (?lanes: Integer) { (untyped) -> _Each[untyped] } -> Branch
+  end
+end

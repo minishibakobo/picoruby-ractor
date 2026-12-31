@@ -1,0 +1,389 @@
+For mruby (MIT License, https://github.com/mruby/mruby) at 14052229957371e8c809a3021421418b5d07ee75, the one in PicoRuby bfe79ff:
+the contents of frozen Strings, Arrays and Hashes may lie outside the heap of a VM.
+
+diff --git a/include/mruby/class.h b/include/mruby/class.h
+index 64a4b12..232289d 100644
+--- a/include/mruby/class.h
++++ b/include/mruby/class.h
+@@ -27,6 +27,12 @@ MRB_INLINE struct RClass*
+ mrb_class(mrb_state *mrb, mrb_value v)
+ {
+   if (!mrb_immediate_p(v)) {
++#ifdef MRB_SHARED_CONTENTS
++    struct RObject *o = mrb_obj_ptr(v);
++    if (MRB_SHARED_CONTENTS_P(o)) {
++      return o->tt == MRB_TT_STRING ? mrb->string_class : o->tt == MRB_TT_ARRAY ? mrb->array_class : mrb->hash_class;
++    }
++#endif
+     return mrb_obj_ptr(v)->c;
+   }
+ 
+diff --git a/include/mruby/gc.h b/include/mruby/gc.h
+index bb01072..f090aaf 100644
+--- a/include/mruby/gc.h
++++ b/include/mruby/gc.h
+@@ -203,6 +203,12 @@ MRB_API void mrb_gc_scheduler_jitter(mrb_state *mrb, mrb_bool delayed_task);
+ 
+ #define MRB_GC_RED 7
+ 
++#ifdef MRB_SHARED_CONTENTS
++/* The object of this VM that keeps a region alive while something here refers to it: marked for each of these.
++   Set once, before the first region is made; NULL for a region that this VM does not hold. */
++extern struct RBasic *(*mrb_shared_contents_anchor)(mrb_state *mrb, struct RBasic *region);
++#endif
++
+ MRB_END_DECL
+ 
+ #endif  /* MRUBY_GC_H */
+diff --git a/include/mruby/internal.h b/include/mruby/internal.h
+index d128c69..2be6f28 100644
+--- a/include/mruby/internal.h
++++ b/include/mruby/internal.h
+@@ -185,6 +185,10 @@ mrb_bool mrb_gc_weak_dead_p(mrb_state *mrb, mrb_value v);
+ size_t mrb_hash_memsize(mrb_value obj);
+ size_t mrb_gc_mark_hash(mrb_state*, struct RHash*);
+ void mrb_gc_free_hash(mrb_state*, struct RHash*);
++#ifdef MRB_SHARED_CONTENTS
++size_t mrb_hash_shared_size(const struct RHash *h);
++void mrb_hash_shared_copy(struct RHash *to, const struct RHash *h, void *mem, mrb_value **pairs, uint32_t *n);
++#endif
+ mrb_value mrb_hash_first_key(mrb_state*, mrb_value);
+ uint32_t mrb_obj_hash_code(mrb_state *mrb, mrb_value key);
+ 
+diff --git a/include/mruby/object.h b/include/mruby/object.h
+index f924338..ba89bbc 100644
+--- a/include/mruby/object.h
++++ b/include/mruby/object.h
+@@ -21,6 +21,24 @@ struct RBasic {
+ };
+ #define mrb_basic_ptr(v) ((struct RBasic*)(mrb_ptr(v)))
+ 
++/*
++ * Contents shared between VMs (MRB_SHARED_CONTENTS).
++ *
++ * A region is memory outside the heap of any mrb_state with frozen Strings, Arrays and Hashes in it, which any
++ * number of VMs read at once. Its objects are red, so that no GC marks, sweeps or repaints them. An object with this
++ * flag has its bytes, elements or entries in a region and `c` points to the head of the region, a red RBasic of
++ * type MRB_TT_UNDEF: what class it is of goes by its type, for each VM has a String class of its own. The flag is
++ * on the objects of a region, and on one of a VM's heap whose contents have moved to a region.
++ */
++#ifdef MRB_SHARED_CONTENTS
++#define MRB_FL_SHARED_CONTENTS (1 << 18)
++#define MRB_SHARED_CONTENTS_P(o) \
++  (((o)->flags & MRB_FL_SHARED_CONTENTS) && \
++   ((o)->tt == MRB_TT_STRING || (o)->tt == MRB_TT_ARRAY || (o)->tt == MRB_TT_HASH))
++#else
++#define MRB_SHARED_CONTENTS_P(o) 0
++#endif
++
+ #define MRB_OBJ_IS_FROZEN 1
+ #define mrb_frozen_p(o) ((o)->frozen)
+ 
+diff --git a/src/array.c b/src/array.c
+index b16f310..381ae49 100644
+--- a/src/array.c
++++ b/src/array.c
+@@ -672,7 +672,7 @@ ary_replace(mrb_state *mrb, struct RArray *a, struct RArray *b)
+     mrb_write_barrier(mrb, (struct RBasic*)a);
+     return;
+   }
+-  if (len > ARY_REPLACE_SHARED_MIN) {
++  if (len > ARY_REPLACE_SHARED_MIN && !MRB_SHARED_CONTENTS_P(b)) {
+     ary_make_shared(mrb, b, TRUE);
+     goto shared_b;
+   }
+@@ -1371,7 +1371,7 @@ ary_subseq(mrb_state *mrb, struct RArray *a, mrb_int beg, mrb_int len)
+ {
+   struct RArray *b;
+ 
+-  if (!ARY_SHARED_P(a) && len <= ARY_SHIFT_SHARED_MIN) {
++  if (MRB_SHARED_CONTENTS_P(a) || (!ARY_SHARED_P(a) && len <= ARY_SHIFT_SHARED_MIN)) {
+     return mrb_ary_new_from_values(mrb, len, ARY_PTR(a)+beg);
+   }
+   ary_make_shared(mrb, a, TRUE);
+diff --git a/src/class.c b/src/class.c
+index 7e42437..610ecbd 100644
+--- a/src/class.c
++++ b/src/class.c
+@@ -359,6 +359,7 @@ prepare_singleton_class(mrb_state *mrb, struct RBasic *o)
+   struct RClass *c;
+ 
+   mrb_assert(o->c);
++  if (MRB_SHARED_CONTENTS_P(o)) mrb_raise(mrb, E_TYPE_ERROR, "can't define singleton");
+   if (o->c->tt == MRB_TT_SCLASS) return;
+   struct RClass *sc = MRB_OBJ_ALLOC(mrb, MRB_TT_SCLASS, mrb->class_class);
+   sc->flags |= MRB_FL_CLASS_IS_INHERITED;
+@@ -5287,7 +5288,7 @@ mrb_mod_module_function(mrb_state *mrb, mrb_value mod)
+ static struct RClass*
+ mrb_singleton_class_clone(mrb_state *mrb, mrb_value obj, mrb_value copy)
+ {
+-  struct RClass *klass = mrb_basic_ptr(obj)->c;
++  struct RClass *klass = mrb_class(mrb, obj);
+ 
+   if (klass->tt != MRB_TT_SCLASS)
+     return klass;
+diff --git a/src/gc.c b/src/gc.c
+index f123ad3..41cd109 100644
+--- a/src/gc.c
++++ b/src/gc.c
+@@ -274,6 +274,21 @@ mrb_static_assert(MRB_GC_RED <= GC_COLOR_MASK);
+ #define is_white(o) ((o)->gc_color & GC_WHITES)
+ #define is_black(o) ((o)->gc_color == GC_BLACK)
+ #define is_red(o) ((o)->gc_color == GC_RED)
++
++#ifdef MRB_SHARED_CONTENTS
++struct RBasic *(*mrb_shared_contents_anchor)(mrb_state *mrb, struct RBasic *region);
++
++/* What stands for a red object in this VM: nothing for one in static storage. */
++static struct RBasic*
++red_anchor(mrb_state *mrb, struct RBasic *obj)
++{
++  if (obj->tt == MRB_TT_UNDEF) return mrb_shared_contents_anchor(mrb, obj);
++  if (MRB_SHARED_CONTENTS_P(obj)) return mrb_shared_contents_anchor(mrb, (struct RBasic*)obj->c);
++  return NULL;
++}
++#else
++#define red_anchor(mrb, obj) NULL
++#endif
+ #define flip_white_part(s) ((s)->current_white_part = other_white_part(s))
+ #define other_white_part(s) ((s)->current_white_part ^ GC_WHITES)
+ #define is_dead(s, o) (((o)->gc_color & other_white_part(s) & GC_WHITES) || (o)->tt == MRB_TT_FREE)
+@@ -475,6 +490,7 @@ MRB_API mrb_bool
+ mrb_object_dead_p(mrb_state *mrb, struct RBasic *object)
+ {
+   mrb_gc *gc = &mrb->gc;
++  if (is_red(object) && MRB_SHARED_CONTENTS_P(object)) return FALSE;
+   if (!heap_p(gc, object)) return TRUE;
+   return is_dead(gc, object);
+ }
+@@ -763,7 +779,7 @@ mrb_gc_protect(mrb_state *mrb, mrb_value obj)
+ {
+   if (mrb_immediate_p(obj)) return;
+   struct RBasic *p = mrb_basic_ptr(obj);
+-  if (is_red(p)) return;
++  if (is_red(p) && !MRB_SHARED_CONTENTS_P(p)) return;
+   gc_arena_keep(mrb, &mrb->gc);
+   gc_protect(mrb, &mrb->gc, p);
+ }
+@@ -1141,6 +1157,7 @@ gc_mark_children(mrb_state *mrb, mrb_gc *gc, struct RBasic *obj)
+   if (mrb_gc_giv_p(mrb, obj)) {
+     children += mrb_gc_mark_giv(mrb, obj);
+   }
++  if (MRB_SHARED_CONTENTS_P(obj)) return children; /* the region, marked as its `c`, keeps what it holds */
+   switch (obj->tt) {
+   case MRB_TT_ICLASS:
+     {
+@@ -1373,7 +1390,10 @@ mrb_gc_mark(mrb_state *mrb, struct RBasic *obj)
+ {
+   if (obj == 0) return;
+   if (!is_white(obj)) return;
+-  if (is_red(obj)) return;
++  if (is_red(obj)) {
++    mrb_gc_mark(mrb, red_anchor(mrb, obj));
++    return;
++  }
+   mrb_assert((obj)->tt != MRB_TT_FREE);
+   switch (obj->tt) {
+   case MRB_TT_STRING:
+@@ -1414,6 +1434,10 @@ obj_free(mrb_state *mrb, struct RBasic *obj, mrb_bool end)
+   if (mrb_gc_giv_p(mrb, obj)) {
+     mrb_gc_free_giv(mrb, obj);
+   }
++  if (MRB_SHARED_CONTENTS_P(obj)) {
++    obj->tt = MRB_TT_FREE;
++    return;
++  }
+   switch (obj->tt) {
+   case MRB_TT_OBJECT:
+     mrb_gc_free_iv(mrb, (struct RObject*)obj);
+@@ -2297,7 +2321,10 @@ mrb_field_write_barrier(mrb_state *mrb, struct RBasic *obj, struct RBasic *value
+   if (!value) return;
+   if (!is_black(obj)) return;
+   if (!is_white(value)) return;
+-  if (is_red(value)) return;
++  if (is_red(value)) {
++    value = red_anchor(mrb, value);
++    if (!value || !is_white(value)) return;
++  }
+ 
+   mrb_assert(gc->state == MRB_GC_STATE_MARK || (!is_dead(gc, value) && !is_dead(gc, obj)));
+   mrb_assert(is_generational(gc) || gc->state != MRB_GC_STATE_ROOT);
+diff --git a/src/hash.c b/src/hash.c
+index 06cd1e5..cd6ccfe 100644
+--- a/src/hash.c
++++ b/src/hash.c
+@@ -1461,6 +1461,42 @@ mrb_gc_free_hash(mrb_state *mrb, struct RHash *h)
+   h_free_table(mrb, h);
+ }
+ 
++#ifdef MRB_SHARED_CONTENTS
++/* For who builds a region. The bytes of the table of h, or SIZE_MAX when it can not be shared: a default lives in an
++   instance variable, and by identity the keys would be others. */
++size_t
++mrb_hash_shared_size(const struct RHash *h)
++{
++  if (h->iv || (h->flags & (MRB_HASH_DEFAULT|MRB_HASH_PROC_DEFAULT|MRB_HASH_COMPARE_BY_IDENTITY))) return SIZE_MAX;
++  if (h_ar_p(h)) return sizeof(hash_entry) * ar_ea_n_used(h);
++  return sizeof(hash_entry) * ht_ea_n_used(h) + sizeof(hash_table) + ib_byte_size_for(ib_bit(h));
++}
++
++/* Copies h with its table to mem, of that size, as it is: what a key hashes to is the same in every VM. The keys and
++   values are pairs from *pairs on, *n of them, for the caller to put its own in; a deleted key is undef. */
++void
++mrb_hash_shared_copy(struct RHash *to, const struct RHash *h, void *mem, mrb_value **pairs, uint32_t *n)
++{
++  uint32_t used = h_ar_p(h) ? ar_ea_n_used(h) : ht_ea_n_used(h);
++  hash_entry *ea = (hash_entry*)mem;
++  *to = *h;
++  if (used > 0) memcpy(ea, h_ar_p(h) ? ar_ea(h) : ht_ea(h), sizeof(hash_entry) * used);
++  if (h_ar_p(h)) {
++    ar_set_ea(to, used > 0 ? ea : NULL);
++    ar_set_ea_capa(to, used);
++  }
++  else {
++    hash_table *ht = (hash_table*)(ea + used);
++    memcpy(ht, h_ht(h), sizeof(hash_table) + ib_byte_size_for(ib_bit(h)));
++    h_set_ht(to, ht);
++    ht_set_ea(to, ea);
++    ht_set_ea_capa(to, used);
++  }
++  *pairs = (mrb_value*)ea;
++  *n = used;
++}
++#endif
++
+ size_t
+ mrb_hash_memsize(mrb_value self)
+ {
+diff --git a/src/object.c b/src/object.c
+index e7f1be1..a5338e6 100644
+--- a/src/object.c
++++ b/src/object.c
+@@ -142,7 +142,8 @@ mrb_equal_in_c(mrb_state *mrb, mrb_value obj1, mrb_value obj2)
+      `Array#include?`, `Array#index`, `Array#delete` and their kin a method
+      search, and the call frame, for every String element they compare. */
+   else if (mrb_string_p(obj1) &&
+-           mrb_str_ptr(obj1)->c == mrb->idx_class[MRB_IDX_OP_STR_EQ]) {
++           (mrb_str_ptr(obj1)->c == mrb->idx_class[MRB_IDX_OP_STR_EQ] ||
++            (MRB_SHARED_CONTENTS_P(mrb_str_ptr(obj1)) && mrb->idx_class[MRB_IDX_OP_STR_EQ]))) {
+     if (mrb_string_p(obj2)) return mrb_str_equal(mrb, obj1, obj2);
+     if (!mrb_convertible_p(mrb, obj2, MRB_SYM(to_str))) return FALSE;
+   }
+diff --git a/src/string.c b/src/string.c
+index 797622a..4e9652a 100644
+--- a/src/string.c
++++ b/src/string.c
+@@ -1128,7 +1128,11 @@ str_share(mrb_state *mrb, struct RString *orig, struct RString *s)
+   size_t len = (size_t)orig->as.heap.len;
+ 
+   mrb_assert(!RSTR_EMBED_P(orig));
+-  if (RSTR_NOFREE_P(orig)) {
++  if (MRB_SHARED_CONTENTS_P(orig)) {
++    /* nothing can be written there: `s` keeps `orig`, and so the region */
++    str_init_fshared(orig, s, orig);
++  }
++  else if (RSTR_NOFREE_P(orig)) {
+     str_init_nofree(s, orig->as.heap.ptr, len);
+   }
+   else if (RSTR_SHARED_P(orig)) {
+diff --git a/src/vm.c b/src/vm.c
+index eb3b2b6..6b7a6ca 100644
+--- a/src/vm.c
++++ b/src/vm.c
+@@ -3263,6 +3263,15 @@ vm_op_enter(mrb_state *mrb, uint32_t a)
+   return VM_NEXT;
+ }
+ 
++/* Whether o is of the builtin class itself and the method of the slot is the builtin one. Contents shared between
++   VMs are always of the builtin class: there the slot only has to be filled. */
++#ifdef MRB_SHARED_CONTENTS
++#define IDX_CLASS_P(mrb, o, slot) \
++  ((o)->c == (mrb)->idx_class[slot] || (MRB_SHARED_CONTENTS_P(o) && (mrb)->idx_class[slot] != NULL))
++#else
++#define IDX_CLASS_P(mrb, o, slot) ((o)->c == (mrb)->idx_class[slot])
++#endif
++
+ static int
+ vm_op_getidx(mrb_state *mrb, uint32_t a, mrb_sym *midp)
+ {
+@@ -3276,7 +3285,7 @@ vm_op_getidx(mrb_state *mrb, uint32_t a, mrb_sym *midp)
+     /* optimize only for Array itself; a subclass or singleton may override [],
+        and mrb->idx_class[] is NULL while Array#[] is overridden, so the same
+        comparison rejects that too */
+-    if (mrb_unlikely(ary->c != mrb->idx_class[MRB_IDX_OP_ARY_AREF])) goto getidx_fallback;
++    if (mrb_unlikely(!IDX_CLASS_P(mrb, ary, MRB_IDX_OP_ARY_AREF))) goto getidx_fallback;
+     if (mrb_likely(mrb_integer_p(vb))) {
+       mrb_int idx = mrb_integer(vb);
+       mrb_int len;
+@@ -3308,7 +3317,7 @@ vm_op_getidx(mrb_state *mrb, uint32_t a, mrb_sym *midp)
+   }
+   else if (tt == MRB_TT_HASH) {
+     /* optimize only for Hash itself; see the Array branch above */
+-    if (mrb_obj_ptr(va)->c != mrb->idx_class[MRB_IDX_OP_HASH_AREF]) goto getidx_fallback;
++    if (!IDX_CLASS_P(mrb, mrb_obj_ptr(va), MRB_IDX_OP_HASH_AREF)) goto getidx_fallback;
+     int ai = mrb_gc_arena_save(mrb);
+     va = mrb_hash_get(mrb, va, vb);
+     ci = mrb->c->ci;
+@@ -3318,7 +3327,7 @@ vm_op_getidx(mrb_state *mrb, uint32_t a, mrb_sym *midp)
+   }
+   else if (tt == MRB_TT_STRING) {
+     /* optimize only for String itself; see the Array branch above */
+-    if (mrb_obj_ptr(va)->c != mrb->idx_class[MRB_IDX_OP_STR_AREF]) goto getidx_fallback;
++    if (!IDX_CLASS_P(mrb, mrb_obj_ptr(va), MRB_IDX_OP_STR_AREF)) goto getidx_fallback;
+     switch (mrb_type(vb)) {
+     case MRB_TT_INTEGER:
+     case MRB_TT_STRING:
+@@ -3348,7 +3357,7 @@ vm_op_getidx0(mrb_state *mrb, uint32_t a, uint16_t b, mrb_sym *midp)
+ 
+   if (mrb_likely(tt == MRB_TT_ARRAY)) {
+     struct RArray *ary = mrb_ary_ptr(recv);
+-    if (mrb_unlikely(ary->c != mrb->idx_class[MRB_IDX_OP_ARY_AREF])) goto getidx0_fallback;
++    if (mrb_unlikely(!IDX_CLASS_P(mrb, ary, MRB_IDX_OP_ARY_AREF))) goto getidx0_fallback;
+ #ifndef MRB_ARY_NO_EMBED
+     if (ARY_EMBED_P(ary)) {
+       regs[a] = ARY_EMBED_LEN(ary) > 0 ? ary->as.ary[0] : mrb_nil_value();
+@@ -3361,7 +3370,7 @@ vm_op_getidx0(mrb_state *mrb, uint32_t a, uint16_t b, mrb_sym *midp)
+     return VM_NEXT;
+   }
+   else if (tt == MRB_TT_HASH) {
+-    if (mrb_obj_ptr(recv)->c != mrb->idx_class[MRB_IDX_OP_HASH_AREF]) goto getidx0_fallback;
++    if (!IDX_CLASS_P(mrb, mrb_obj_ptr(recv), MRB_IDX_OP_HASH_AREF)) goto getidx0_fallback;
+     {
+       /* same as the Hash branch of vm_op_getidx(): mrb_hash_get() can run a
+          default proc and move the stack, so take the result first and store
+@@ -3377,7 +3386,7 @@ vm_op_getidx0(mrb_state *mrb, uint32_t a, uint16_t b, mrb_sym *midp)
+   }
+   else if (tt == MRB_TT_STRING) {
+     /* optimize only for String itself; see vm_op_getidx() */
+-    if (mrb_obj_ptr(recv)->c != mrb->idx_class[MRB_IDX_OP_STR_AREF]) goto getidx0_fallback;
++    if (!IDX_CLASS_P(mrb, mrb_obj_ptr(recv), MRB_IDX_OP_STR_AREF)) goto getidx0_fallback;
+     {
+       /* mrb_str_aref() allocates, and an inline opcode never runs the cfunc
+          epilogue that would shrink the arena, so save and restore it here.
+@@ -4825,7 +4834,7 @@ RETRY_TRY_BLOCK:
+     /* only for String itself: a subclass or singleton may override `+`,    \
+        and the slot is NULL while `String#+` is redefined, so one compare   \
+        rejects all three */                                                 \
+-    if (mrb_unlikely(mrb_str_ptr(regs[a])->c != mrb->idx_class[MRB_IDX_OP_STR_ADD])) { \
++    if (mrb_unlikely(!IDX_CLASS_P(mrb, mrb_str_ptr(regs[a]), MRB_IDX_OP_STR_ADD))) { \
+       mid = MRB_OPSYM(add);                                                 \
+       goto L_SEND_SYM;                                                      \
+     }                                                                       \
+@@ -5055,7 +5064,7 @@ RETRY_TRY_BLOCK:
+                         MRB_BOP_NIL_TRUE_FALSE_EQ)))) {
+         if (mrb_obj_eq(mrb, regs[a], regs[a+1]) && !value_nan_p(regs[a]) &&
+             (mrb_immediate_p(regs[a]) ||
+-             !(mrb_obj_ptr(regs[a])->c->flags & MRB_FL_CLASS_EQ_DEFINED))) {
++             !(mrb_class(mrb, regs[a])->flags & MRB_FL_CLASS_EQ_DEFINED))) {
+           SET_TRUE_VALUE(regs[a]);
+           NEXT;
+         }
+@@ -5070,7 +5079,7 @@ RETRY_TRY_BLOCK:
+          `String#==` is redefined, so one compare rejects all three, as
+          `OP_ADD` does for `String#+`. */
+       if (mrb_string_p(regs[a]) && mrb_string_p(regs[a+1]) &&
+-          mrb_likely(mrb_str_ptr(regs[a])->c == mrb->idx_class[MRB_IDX_OP_STR_EQ])) {
++          mrb_likely(IDX_CLASS_P(mrb, mrb_str_ptr(regs[a]), MRB_IDX_OP_STR_EQ))) {
+         if (mrb_str_equal(mrb, regs[a], regs[a+1])) {
+           SET_TRUE_VALUE(regs[a]);
+         }

@@ -1,0 +1,74 @@
+# The policy: which environments are looked at, and how much each kind of trouble weighs. What an environment can do
+# is not here but in the list that its build writes (ractor_capabilities.json).
+Ractor:
+  Enabled: true
+  # A name of capabilities/*.json of this gem (linux, linux-shared, wasm, esp32, cruby), or the path of a list, from the
+  # directory of .rubocop.yml. Or, to weigh one environment otherwise: { list: esp32, levels: { raise: warning } }
+  # linux-shared is what PCs and Linux get without settings; linux is with a VM for each Ractor
+  Targets: [linux-shared, wasm]
+  # app: a program that its author runs. gem: one that others put into theirs
+  Package: app
+  Levels:
+    app: { raise: error, stall: warning, differ: warning, slow: info, rescued: info }
+    gem: { raise: error, stall: error, differ: error, slow: info, rescued: info }
+
+Ractor/GlobalVariable:
+  Description: 'A global variable in a Ractor.'
+  Enabled: true
+  VersionAdded: '0.1'
+
+Ractor/UnshareableConstant:
+  Description: 'A constant in a Ractor that holds something unshareable.'
+  Enabled: true
+  VersionAdded: '0.1'
+
+Ractor/Unavailable:
+  Description: 'A class or a method that a Ractor of the environment does not have.'
+  Enabled: true
+  VersionAdded: '0.1'
+
+Ractor/Uncopyable:
+  Description: 'A message or a value that can not go to another Ractor.'
+  Enabled: true
+  VersionAdded: '0.1'
+
+Ractor/FrozenIdentity:
+  Description: 'A frozen object taken for the same one after it went to another Ractor.'
+  Enabled: true
+  VersionAdded: '0.1'
+
+Ractor/LateClassChange:
+  Description: 'A class that changes while a Ractor that uses it runs.'
+  Enabled: true
+  VersionAdded: '0.1'
+
+Ractor/ClassChange:
+  Description: 'A Ractor changes a class, a constant or a method of the program.'
+  Enabled: true
+  VersionAdded: '0.1'
+
+Ractor/UseAfterMove:
+  Description: 'An object used after it was moved to another Ractor.'
+  Enabled: true
+  VersionAdded: '0.1'
+
+Ractor/WaitForItself:
+  Description: 'A Ractor that waits for its own end.'
+  Enabled: true
+  VersionAdded: '0.1'
+
+Ractor/WaitInCBlock:
+  Description: 'A wait in a block that a C function calls: it stops all Ractors of the VM.'
+  Enabled: true
+  VersionAdded: '0.1'
+
+Ractor/ManyRactors:
+  Description: 'So many Ractors that their memory counts.'
+  Enabled: true
+  VersionAdded: '0.1'
+  MaxKilobytes: 20000
+
+Ractor/UnknownFeature:
+  Description: 'Ractor.supports? with a name that no list has.'
+  Enabled: true
+  VersionAdded: '0.1'

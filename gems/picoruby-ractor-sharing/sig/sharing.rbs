@@ -1,0 +1,269 @@
+# <!-- rdoc-file=gems/picoruby-ractor-sharing/mrblib/sharing.rb -->
+# The interface is that of https://github.com/ko1/ractor-sharing; what is below
+# it is written anew for PicoRuby.
+#
+class Ractor
+  # <!-- rdoc-file=gems/picoruby-ractor-sharing/mrblib/sharing.rb -->
+  # Raised inside a lock, when the block of Ractor::LockVar#update,
+  # Ractor::LockHash#synchronize or a method of Ractor::KeyLockHash asks for
+  # another lock. Use Ractor::TVar to change several variables together.
+  #
+  class NestedLockError < StandardError
+  end
+
+  # <!-- rdoc-file=gems/picoruby-ractor-sharing/mrblib/sharing.rb -->
+  # Raised by Ractor::TVar#value= outside Ractor.atomically.
+  #
+  class TransactionError < RuntimeError
+  end
+
+  # <!--
+  #   rdoc-file=gems/picoruby-ractor-sharing/mrblib/sharing.rb
+  #   - Ractor.atomically { ... } -> object
+  # -->
+  # Runs the block, and answers what it returns. What it writes to any
+  # Ractor::TVar takes effect at once, or not at all. When something that it read
+  # has changed by then, the block runs again: it must do nothing but read and
+  # write TVars. Inside another one it is part of that.
+  #
+  def self.atomically: [R] () { () -> R } -> R
+
+  # <!-- rdoc-file=gems/picoruby-ractor-sharing/mrblib/sharing.rb -->
+  # A variable that all Ractors see and that changes together with others, in
+  # Ractor.atomically. What it holds is made shareable.
+  #
+  #     from, to = Ractor::TVar.new(10), Ractor::TVar.new(0)
+  #     Ractor.atomically { from.value -= 3; to.value += 3 }
+  #     [from.value, to.value]   # => [7, 3]
+  #
+  class TVar[V]
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor-sharing/mrblib/sharing.rb
+    #   - Ractor::TVar.new(initial = nil) -> tvar
+    # -->
+    # Makes a variable that holds the object, which it makes shareable.
+    #
+    def self.new: [V] (?V initial) -> TVar[V]
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor-sharing/mrblib/sharing.rb
+    #   - tvar.value -> object
+    # -->
+    # The value: in Ractor.atomically the one that fits all else that the block has
+    # read.
+    #
+    def value: () -> V
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor-sharing/mrblib/sharing.rb
+    #   - tvar.value = object
+    # -->
+    # Sets the value when the block of Ractor.atomically ends. Raises
+    # Ractor::TransactionError outside of one.
+    #
+    def value=: (V value) -> V
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor-sharing/mrblib/sharing.rb
+    #   - tvar.increment(by = 1) -> number
+    # -->
+    # Adds to the value, in a transaction of its own when there is none, and answers
+    # the new one.
+    #
+    def increment: (?Numeric by) -> V
+  end
+
+  # <!-- rdoc-file=gems/picoruby-ractor-sharing/mrblib/sharing.rb -->
+  # One variable that all Ractors see, behind a lock. What it holds is made
+  # shareable.
+  #
+  #     total = Ractor::LockVar.new(0)
+  #     4.times.map { Ractor.new(total) { |t| t.increment } }.each(&:join)
+  #     total.value   # => 4
+  #
+  class LockVar[V]
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor-sharing/mrblib/sharing.rb
+    #   - Ractor::LockVar.new(initial = nil) -> lock_var
+    # -->
+    # Makes a variable that holds the object, which it makes shareable.
+    #
+    def self.new: [V] (?V initial) -> LockVar[V]
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor-sharing/mrblib/sharing.rb
+    #   - lock_var.value -> object
+    # -->
+    # The value of now. Raises Ractor::NestedLockError inside a lock.
+    #
+    def value: () -> V
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor-sharing/mrblib/sharing.rb
+    #   - lock_var.update { |value| ... } -> object
+    # -->
+    # Replaces the value with what the block returns, and answers it. The block runs
+    # once, and no other Ractor changes the variable meanwhile. Raises
+    # Ractor::NestedLockError inside a lock.
+    #
+    def update: () { (V value) -> V } -> V
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor-sharing/mrblib/sharing.rb
+    #   - lock_var.increment(by = 1) -> number
+    # -->
+    # Adds to the value, and answers the new one.
+    #
+    def increment: (?Numeric by) -> V
+  end
+
+  # <!-- rdoc-file=gems/picoruby-ractor-sharing/mrblib/sharing.rb -->
+  # What Ractor::LockHash and Ractor::KeyLockHash have in common: reading.
+  #
+  module SharedHash[K, V]
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor-sharing/mrblib/sharing.rb
+    #   - hash[key] -> object or nil
+    # -->
+    # The value of the key, `nil` when there is none.
+    #
+    def []: (K key) -> V?
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor-sharing/mrblib/sharing.rb
+    #   - hash.fetch(key) -> object
+    #   - hash.fetch(key, default) -> object
+    #   - hash.fetch(key) { |key| ... } -> object
+    # -->
+    # The value of the key. When there is none: the default, what the block returns,
+    # or a KeyError.
+    #
+    def fetch: (K key) -> V
+             | [D] (K key, D default) -> (V | D)
+             | [D] (K key) { (K) -> D } -> (V | D)
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor-sharing/mrblib/sharing.rb
+    #   - key?(key)
+    # -->
+    # Whether there is such a key.
+    #
+    def key?: (K key) -> bool
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor-sharing/mrblib/sharing.rb
+    #   - keys()
+    # -->
+    # The keys, in an Array.
+    #
+    def keys: () -> Array[K]
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor-sharing/mrblib/sharing.rb
+    #   - to_h()
+    # -->
+    # An ordinary Hash of all that is in it now.
+    #
+    def to_h: () -> Hash[K, V]
+  end
+
+  # <!-- rdoc-file=gems/picoruby-ractor-sharing/mrblib/sharing.rb -->
+  # A Hash that all Ractors see, behind one lock. It is written inside
+  # #synchronize. Keys and values are made shareable.
+  #
+  #     stock = Ractor::LockHash.new({ apple: 3 })
+  #     Ractor.new(stock) { |s| s.synchronize { s[:apple] -= 1 } }.join
+  #     stock[:apple]   # => 2
+  #
+  class LockHash[K, V]
+    include SharedHash[K, V]
+
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor-sharing/mrblib/sharing.rb
+    #   - Ractor::LockHash.new(initial = nil) -> lock_hash
+    # -->
+    # Makes one with the pairs of an ordinary Hash, or an empty one.
+    #
+    def self.new: [K, V] (?Hash[K, V]? initial) -> LockHash[K, V]
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor-sharing/mrblib/sharing.rb
+    #   - lock_hash.synchronize { |lock_hash| ... } -> object
+    # -->
+    # Runs the block, which may write, and answers what it returns. No other Ractor
+    # writes meanwhile or sees half of it. Raises Ractor::NestedLockError inside
+    # another lock.
+    #
+    def synchronize: [R] () { (self) -> R } -> R
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor-sharing/mrblib/sharing.rb
+    #   - lock_hash[key] = value -> value
+    # -->
+    # Raises NoMethodError outside #synchronize.
+    #
+    def []=: (K key, V value) -> V
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor-sharing/mrblib/sharing.rb
+    #   - lock_hash.delete(key) -> object or nil
+    # -->
+    # Takes the key out, and answers its value. Raises NoMethodError outside
+    # #synchronize.
+    #
+    def delete: (K key) -> V?
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor-sharing/mrblib/sharing.rb
+    #   - lock_hash.clear -> self
+    # -->
+    # Takes all out. Raises NoMethodError outside #synchronize.
+    #
+    def clear: () -> self
+  end
+
+  # <!-- rdoc-file=gems/picoruby-ractor-sharing/mrblib/sharing.rb -->
+  # A Hash that all Ractors see, with a lock for each key: those that change
+  # different keys do not wait for each other. Keys and values are made shareable.
+  #
+  #     seen = Ractor::KeyLockHash.new
+  #     %w[a b a].map { |word| Ractor.new(seen, word) { |s, w| s.increment(w) } }.each(&:join)
+  #     seen["a"]   # => 2
+  #
+  class KeyLockHash[K, V]
+    include SharedHash[K, V]
+
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor-sharing/mrblib/sharing.rb
+    #   - Ractor::KeyLockHash.new(initial = nil) -> hash
+    # -->
+    # Makes one with the pairs of an ordinary Hash, or an empty one.
+    #
+    def self.new: [K, V] (?Hash[K, V]? initial) -> KeyLockHash[K, V]
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor-sharing/mrblib/sharing.rb
+    #   - hash.update(key) { |value| ... } -> object
+    # -->
+    # Replaces the value of the key with what the block returns, and answers it. The
+    # block gets `nil` when there is no such key. Nobody else changes the key
+    # meanwhile. Raises Ractor::NestedLockError inside a lock.
+    #
+    def update: (K key) { (V? value) -> V } -> V
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor-sharing/mrblib/sharing.rb
+    #   - hash[key] = value -> value
+    # -->
+    # Waits for an update of the same key.
+    #
+    def []=: (K key, V value) -> V
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor-sharing/mrblib/sharing.rb
+    #   - hash.delete(key) -> object or nil
+    # -->
+    # Takes the key out, and answers its value.
+    #
+    def delete: (K key) -> V?
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor-sharing/mrblib/sharing.rb
+    #   - hash.increment(key, by = 1) -> number
+    # -->
+    # Adds to the value of the key, which counts as 0 when there is none, and
+    # answers the new one.
+    #
+    def increment: (K key, ?Numeric by) -> V
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor-sharing/mrblib/sharing.rb
+    #   - hash.store_if_absent(key) { |key| ... } -> object or nil
+    # -->
+    # The value of the key. When there is none, the block computes it: once, however
+    # many Ractors ask.
+    #
+    def store_if_absent: (K key) { (K) -> V? } -> V?
+  end
+end

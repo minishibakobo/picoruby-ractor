@@ -1,0 +1,253 @@
+#ifndef PICORUBY_RACTOR_INTERNAL_H_
+#define PICORUBY_RACTOR_INTERNAL_H_
+
+#include <mruby.h>
+#include <mruby/array.h>
+#include <mruby/class.h>
+#include <mruby/data.h>
+#include <mruby/error.h>
+#include <mruby/hash.h>
+#include <mruby/internal.h>
+#include <mruby/irep.h>
+#include <mruby/presym.h>
+#include <mruby/proc.h>
+#include <mruby/string.h>
+#include <mruby/variable.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../include/ractor.h"
+
+/* Where to look first for an address in a table of cap places, a power of 2. */
+static inline size_t
+ractor_slot_of(const void *p, size_t cap)
+{
+  return ((uintptr_t)p >> 4) * 0x9E3779B1u & (cap - 1);
+}
+
+/* strmap.c: a set of strings, optionally with a pointer for each */
+typedef struct strmap {
+  struct strmap_entry { char *key; void *val; } *tab;
+  size_t n, cap;
+} strmap;
+struct strmap_entry *strmap_find(strmap *m, const char *key);
+/* The entry of key, made when there is none; NULL when out of memory. */
+struct strmap_entry *strmap_put(strmap *m, const char *key);
+void strmap_clear(strmap *m, void (*free_val)(void *));
+
+/* ---- ractor.c ---- */
+
+/* Where the messages for one Ractor wait. All its ports share the lock, so that it can wait on several.
+ * Lives as long as a port or the Ractor does. */
+typedef struct inbox {
+  int refs;
+  uint32_t ractor_id;
+  ractor_mutex mutex;
+  ractor_cond cond;       /* a message came, or a port was closed */
+  struct port *ports;     /* the open ones, to close them when the Ractor ends */
+  struct host *host;      /* the VM it shares with others; NULL when it has one of its own */
+  bool fresh;             /* a message came, or a port was closed, since the task parked */
+  struct guest *guest;    /* its task there; only the VM's thread looks at it */
+  struct inbox *rung_next; /* in host->rung, once; under the lock of the host */
+  bool rung;
+} inbox;
+
+struct monitor { struct monitor *next; struct port *to; };
+
+typedef struct ractor {
+  ractor_shared head;
+  uint32_t id;
+  char *name, *loc;
+  inbox *in;
+  struct port *default_port;
+  ractor_message *start;      /* the block and its arguments */
+  /* under in->mutex: */
+  bool ended, failed;
+  uint32_t taker;             /* the Ractor that took the value */
+  bool taken;
+  bool unsent;                /* the result is why there is no value */
+  ractor_message *result;     /* or the exception, when it failed */
+  ractor_cond ended_cond;
+  struct monitor *monitors;
+  struct ractor *next;        /* on its way to a shared VM */
+} ractor;
+
+void ractor_inbox_release(inbox *in);
+
+bool ractor_ended_p(ractor *r);
+/* Tells the world that r is over. */
+void ractor_end(ractor *r, ractor_message *result, bool failed);
+
+/* mruby-task: whether the running task is inside a block that a C function called, and can not stop */
+mrb_bool mrb_task_across_c_boundary(mrb_state *mrb);
+
+/* guest.c: Ractors as tasks of so many VMs; 0 for a VM each */
+#ifndef RACTOR_VMS
+#define RACTOR_VMS (RACTOR_THREADS ? 0 : 1)
+#endif
+#if RACTOR_VMS > 0
+bool ractor_guest_start(ractor *r);
+/* Something came for in, with its lock held. */
+void ractor_host_ring(struct host *h, inbox *in);
+void ractor_host_leave(struct host *h);
+void ractor_hosts_ring_all(void);
+/* Each lets the other Ractors of the VM run meanwhile; false when the thread has to wait itself. */
+bool ractor_park_for_inbox(mrb_state *mrb, inbox *in, int64_t deadline);
+bool ractor_park_for_end(mrb_state *mrb, ractor *r);
+bool ractor_park_for_time(mrb_state *mrb, int64_t deadline);
+bool ractor_park_for_fd(mrb_state *mrb, int fd, bool write, int64_t deadline);
+mrb_value *ractor_guest_storage(void);
+#if !RACTOR_THREADS
+void ractor_hosts_init(mrb_state *mrb);
+/* Resumes the tasks of the main VM whose wait is over (src/ractor.c). */
+void ractor_main_wake(mrb_state *mrb);
+/* One turn for each VM of the Ractors. False when none had anything to do; next is then the first deadline. */
+bool ractor_hosts_turn(int64_t *next);
+/* Whether the main VM has kept the thread for so long that the page should have it again. */
+bool ractor_hosts_turn_is_long(void);
+#endif
+#else
+static inline void ractor_host_ring(struct host *h, inbox *in) { (void)h; (void)in; }
+static inline void ractor_host_leave(struct host *h) { (void)h; }
+static inline void ractor_hosts_ring_all(void) {}
+static inline bool ractor_park_for_inbox(mrb_state *mrb, inbox *in, int64_t d) { (void)mrb; (void)in; (void)d; return false; }
+static inline bool ractor_park_for_end(mrb_state *mrb, ractor *r) { (void)mrb; (void)r; return false; }
+static inline bool ractor_park_for_time(mrb_state *mrb, int64_t d) { (void)mrb; (void)d; return false; }
+static inline bool ractor_park_for_fd(mrb_state *mrb, int fd, bool w, int64_t d) { (void)mrb; (void)fd; (void)w; (void)d; return false; }
+static inline mrb_value *ractor_guest_storage(void) { return NULL; }
+#endif
+
+/* heap.c: a heap for each VM but the main one; 0 bytes for none */
+#ifndef RACTOR_HEAP_BYTES
+#define RACTOR_HEAP_BYTES 0
+#endif
+typedef struct ractor_heap ractor_heap;
+#if RACTOR_HEAP_BYTES > 0
+ractor_heap *ractor_heap_open(void);
+void ractor_heap_close(ractor_heap *h);
+bool ractor_heap_has(const ractor_heap *h, const void *p);
+#else
+static inline ractor_heap *ractor_heap_open(void) { return NULL; }
+static inline void ractor_heap_close(ractor_heap *h) { (void)h; }
+static inline bool ractor_heap_has(const ractor_heap *h, const void *p) { (void)h; (void)p; return false; }
+#endif
+
+/* region.c: frozen Strings, Arrays and Hashes that all VMs read in one place; 0 for a copy in each VM */
+#ifndef RACTOR_SHARE
+#define RACTOR_SHARE 0
+#endif
+typedef struct ractor_probe {   /* what is known of the objects looked at, by address */
+  struct ractor_probed { void *obj; int is; size_t at; } *tab;
+  size_t n, cap;
+} ractor_probe;
+#if RACTOR_SHARE
+/* The object in a region that v is, and the region; v moves there first when it can and is worth it. NULL when v has to
+ * be copied. Does not raise. */
+struct RBasic *ractor_region_place(mrb_state *mrb, ractor_probe *known, mrb_value v, ractor_shared **in);
+/* Before a reference into the region gets into this VM. Raises, or tells with error, when out of memory. */
+void ractor_region_hold(mrb_state *mrb, ractor_shared *s, mrb_bool *error);
+void ractor_region_init(mrb_state *mrb, struct RClass *ractor);
+#elif !defined(MRB_SHARED_CONTENTS_P)
+#define MRB_SHARED_CONTENTS_P(o) 0
+#endif
+
+/* What the gem keeps for each VM. The running thread's one is ractor_vm. */
+typedef struct ractor_vm {
+  mrb_state *mrb;
+  ractor_heap *heap;             /* what mrb is in; NULL for the heap all share */
+  struct ractor *self;           /* the Ractor this VM is; NULL while it has none yet */
+  struct wrapper **wrappers;     /* the wrapper of each shared object, by address */
+  size_t wrappers_n, wrappers_cap;
+  struct guest *guest;           /* the task that runs, where Ractors share the VM */
+  strmap imported;               /* what came from another Ractor, with the number of its version */
+  bool refreshing;
+  uintptr_t version;             /* of all exports, when imported was last looked through */
+  strmap nameless;               /* the classes without a name that came here or went, by their number */
+  strmap installed;              /* methods added to builtin classes here ("Object#fib") */
+  strmap exported;               /* what this VM exported in the present round */
+  mrb_func_t errno_calls[3];     /* the methods of mruby-errno that may make a class (vm.c) */
+  struct RObject *signal_raised; /* for ractor_again to raise */
+  bool main;
+} ractor_vm;
+extern RACTOR_THREAD_LOCAL ractor_vm *ractor_vm_now;
+
+/* vm.c: opening and closing the VM of a Ractor */
+ractor_vm *ractor_vm_open(void);  /* NULL when out of memory */
+void ractor_vm_close(ractor_vm *vm);
+void ractor_vm_init_main(mrb_state *mrb);
+/* Whether every VM has this from the start: a class path, or "String#upcase". */
+bool ractor_builtin_p(mrb_state *mrb, const char *name);
+/* On the main VM: keeps the names of the files it has loaded, for require in the Ractors. */
+void ractor_loaded_note(mrb_state *mrb);
+/* Task.new and Thread.new in a Ractor: a method that raises. */
+mrb_value ractor_no_thread(mrb_state *mrb, mrb_value klass);
+/* Closes a class that another Ractor owns to changes. */
+void ractor_class_freeze(struct RClass *c);
+ractor_vm *ractor_vm_take_spare(void);
+
+/* message.c: the writer and the reader of messages, which code.c uses too */
+typedef struct writer writer;
+typedef struct reader reader;
+void w_u8(writer *w, uint8_t v);
+void w_u32(writer *w, uint32_t v);
+void w_bytes(writer *w, const void *p, size_t n);
+void w_cstr(writer *w, const char *s);
+void w_sym(writer *w, mrb_sym s);
+void w_value(writer *w, mrb_value v);
+void w_new(writer *w, mrb_value v); /* for an object made only to be written */
+mrb_state *w_mrb(writer *w);
+uint8_t r_u8(reader *r);
+uint32_t r_u32(reader *r);
+const uint8_t *r_bytes(reader *r, size_t n);
+const char *r_cstr(reader *r);
+mrb_sym r_sym(reader *r);
+mrb_value r_value(reader *r);
+mrb_state *r_mrb(reader *r);
+/* Whether two messages say the same, shared objects included. */
+bool ractor_message_same(const ractor_message *a, const ractor_message *b);
+/* Loads a message and frees it. */
+mrb_value ractor_message_take(mrb_state *mrb, ractor_message *m);
+/* [s, :name], made without a VM; the symbol is one of the build's. NULL when out of memory. */
+ractor_message *ractor_message_pair(ractor_shared *s, mrb_sym name);
+ractor_message *ractor_message_build(mrb_state *mrb, bool move, void (*body)(writer *, void *), void *ud);
+mrb_value ractor_message_read(mrb_state *mrb, ractor_message *m, mrb_value (*body)(reader *, void *), void *ud);
+
+/* code.c: Ruby code and classes between VMs */
+/* Writes a block so that another VM can run it. Raises Ractor::IsolationError when it reaches outside. */
+void ractor_code_write(writer *w, struct RProc *proc, mrb_value self);
+mrb_value ractor_code_read(reader *r);
+/* Raises Ractor::IsolationError unless the proc could go to another Ractor as it is. */
+void ractor_code_check(mrb_state *mrb, struct RProc *proc);
+/* Makes a class known to the other Ractors; raises for an anonymous one. */
+void ractor_class_export(mrb_state *mrb, struct RClass *c);
+/* A class by its path, brought into this VM when it isn't there yet. */
+struct RClass *ractor_class_find(mrb_state *mrb, const char *path);
+/* Brings what was exported anew since into a VM that has the older one. */
+void ractor_exports_refresh(mrb_state *mrb);
+mrb_value ractor_const_missing(mrb_state *mrb, mrb_value mod);
+/* The classes known from now on are read again from this VM. */
+void ractor_export_begin(void);
+char *ractor_class_path(mrb_state *mrb, struct RClass *c); /* its name between VMs; ractor_free it */
+
+/* share.c */
+/* Whether a move hands over the string's buffer instead of copying it: a buffer that is its alone, from the
+ * heap that all VMs share. */
+static inline bool
+ractor_str_handover_p(struct RString *s)
+{
+  return !(s->flags & MRB_STR_TYPE_MASK) && s->as.heap.len >= 64 && !ractor_heap_has(ractor_vm_now->heap, s->as.heap.ptr);
+}
+void ractor_mark_moved(mrb_state *mrb, mrb_value v);
+void ractor_moved_from_stack(mrb_state *mrb);
+const ractor_movable *ractor_movable_of(mrb_value v); /* NULL when v is not of such a kind */
+bool ractor_shareable_proc_p(mrb_state *mrb, mrb_value v);
+void ractor_shareable_proc_mark(mrb_state *mrb, mrb_value v);
+/* The wrapper of s in this VM, or NULL; allocates nothing: the GC asks. */
+struct RBasic *ractor_shared_wrapper(mrb_state *mrb, ractor_shared *s);
+ractor_shared *ractor_shared_ptr(mrb_value v); /* NULL when v is no wrapper */
+
+#ifndef RHASH_IFNONE
+#define RHASH_IFNONE(hash) mrb_iv_get(mrb, (hash), MRB_SYM(ifnone))
+#endif
+
+#endif

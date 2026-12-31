@@ -1,0 +1,13 @@
+# The lint of lint/, on this repository. The gems declare every environment they are for; see docs/lint.md
+plugins:
+  - rubocop-picoruby-ractor
+
+AllCops:
+  TargetRubyVersion: 3.4
+  DisabledByDefault: true
+  SuggestExtensions: false
+  Exclude: ['lint/**/*', 'cruby/**/*']
+
+Ractor:
+  Enabled: true
+  Targets: [linux, linux-shared, wasm, esp32, cruby]

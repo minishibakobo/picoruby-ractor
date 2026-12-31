@@ -1,0 +1,77 @@
+# The types of Ractor are those that come with rbs, 3.10 or later: the interface is CRuby's. Here is what this gem adds.
+# The comments of the methods come from the Ruby sources: `ruby test/types.rb write` writes them.
+
+# <!-- rdoc-file=gems/picoruby-ractor/mrblib/ractor.rb -->
+# A Ractor runs a block beside the rest of the program, on another core where
+# there is one, and shares no object with it. What goes in and out is a message:
+# the arguments of Ractor.new, what #send and Ractor::Port#send carry, and the
+# #value.
+#
+#     ractors = [20, 21, 22].map { |n| Ractor.new(n) { |x| (1..x).sum } }
+#     ractors.map(&:value)   # => [210, 231, 253]
+#
+# ### What goes as a message
+#
+# A message is a copy, or with <code>move: true</code> the object itself: the
+# sender can not use it any more. Numbers, Strings, Symbols, Arrays, Hashes,
+# Structs, Ranges, Times, exceptions and objects of the program's own classes
+# can go. A Proc can when Ractor.shareable_proc made it; an IO only by a move,
+# with picoruby-ractor-socket. Anything else raises Ractor::Error where it is
+# sent.
+#
+# A frozen object is shareable, as in CRuby, but arrives as an equal copy:
+# <code>equal?</code> says no. Only a Ractor, a Ractor::Port and the variables
+# of picoruby-ractor-sharing are the same object everywhere.
+#
+# ### What a Ractor may use
+#
+# The block sees outer variables only when they hold something shareable and are
+# never written again. Global variables, constants that hold something
+# unshareable, and changes to the program's classes are the main Ractor's. A gem
+# written in C works in a Ractor when the build says that it may: see
+# Ractor.supports?.
+#
+# ### Exceptions
+#
+# Ractor::IsolationError
+# :   the code reaches for something that belongs to another Ractor
+#
+# Ractor::MovedError
+# :   an object is used after it was moved away
+#
+# Ractor::RemoteError
+# :   an exception ended the other Ractor: `cause` has it
+#
+# Ractor::ClosedError
+# :   the port is closed
+#
+# Ractor::Error
+# :   the other cases, and the superclass of all but ClosedError, which is a
+#     StopIteration
+#
+class Ractor
+  # <!--
+  #   rdoc-file=gems/picoruby-ractor/mrblib/ractor.rb
+  #   - Ractor.supports?(feature) -> true or false
+  # -->
+  # Whether a Ractor of this build, other than the main one, can use a gem or a
+  # feature. A gem goes by its name without <code>picoruby-</code> or
+  # <code>mruby-</code>. There are also <code>:thread</code>, <code>:file</code>,
+  # <code>:parallel</code> (Ractors run at the same time),
+  # <code>:frozen_sharing</code> and <code>:checked_moves</code>. A name that is
+  # not known is `false`.
+  #
+  #     Ractor.new { Ractor.supports?(:socket) ? TCPSocket.new("127.0.0.1", 80) : nil }
+  #
+  # CRuby has no such method: cruby/ractor_supports.rb adds it there.
+  #
+  def self.supports?: (Symbol feature) -> bool
+
+  # <!--
+  #   rdoc-file=gems/picoruby-ractor/mrblib/ractor.rb
+  #   - ractor.close -> port
+  # -->
+  # Closes the default port. Only the Ractor itself can. See Ractor::Port#close.
+  #
+  def close: () -> Port[untyped]
+end

@@ -1,0 +1,623 @@
+{
+  "schema": 1,
+  "target": "esp32",
+  "engine": "mruby",
+  "settings": {
+    "vms": 1,
+    "heap": 0,
+    "share": "copy",
+    "moved": "checked",
+    "threads": true
+  },
+  "features": {
+    "adafruit_sk6812": false,
+    "adc": false,
+    "array_ext": true,
+    "base64": true,
+    "bigint": true,
+    "checked_moves": true,
+    "compiler": false,
+    "crc": true,
+    "data": true,
+    "editor": true,
+    "env": false,
+    "error": true,
+    "esp32": false,
+    "file": false,
+    "frozen_sharing": false,
+    "gpio": false,
+    "i2c": false,
+    "io_console": false,
+    "irq": false,
+    "kernel_ext": true,
+    "littlefs": false,
+    "machine": false,
+    "math": true,
+    "mbedtls": false,
+    "metaprog": true,
+    "mruby": false,
+    "net_mqtt": true,
+    "net_ntp": true,
+    "network": true,
+    "objectspace": false,
+    "pack": true,
+    "parallel": true,
+    "picoline": true,
+    "picomodem": true,
+    "picorubyvm": false,
+    "pulse_counter": false,
+    "pwm": false,
+    "ractor": true,
+    "random": true,
+    "random_urandom": true,
+    "require": false,
+    "rmt": false,
+    "rng": false,
+    "sandbox": false,
+    "shell": false,
+    "socket": false,
+    "spi": false,
+    "sprintf": true,
+    "string_ext": true,
+    "task": false,
+    "thread": false,
+    "time": true,
+    "uart": false,
+    "vfs": false,
+    "vim": true,
+    "watchdog": false,
+    "yaml": true
+  },
+  "behaviours": {
+    "global_variable": "raise",
+    "global_variable_defined": "ok",
+    "unshareable_constant": "raise",
+    "frozen_string_literal_comment": "raise",
+    "shareable_constant_value_comment": "raise",
+    "regexp_constant": "raise",
+    "frozen_identity": "differ",
+    "frozen_identity_inside": "differ",
+    "late_class_change": "differ",
+    "require_file_inside": "raise",
+    "require_gem_inside": "ok",
+    "send_io": "raise",
+    "move_io": "raise",
+    "send_socket": "raise",
+    "move_socket": "raise",
+    "send_proc": "raise",
+    "move_proc": "raise",
+    "send_hash_with_block": "raise",
+    "value_proc": "raise",
+    "value_io": "raise",
+    "change_class_inside": "raise",
+    "define_class_inside": "raise",
+    "define_method_inside": "raise",
+    "constant_write_inside": "raise",
+    "class_variable_write_inside": "raise",
+    "class_ivar_write_inside": "raise",
+    "ractor_ivar_write": "raise",
+    "moved_receiver": "raise",
+    "moved_argument": "raise",
+    "moved_element": "raise",
+    "moved_splat": "differ",
+    "wait_for_itself": "raise",
+    "value_singleton": "differ",
+    "send_method": "raise",
+    "method_as_block": "raise",
+    "thread_inside": "raise",
+    "at_exit_inside": "raise",
+    "constant_ENV": "raise",
+    "constant_ARGV": "raise",
+    "constant_STDIN": "ok",
+    "constant_STDOUT": "ok",
+    "constant_STDERR": "ok",
+    "constant_TOPLEVEL_BINDING": "raise",
+    "wait_in_Hash.new": "stall",
+    "wait_in_Array.new": "stall",
+    "wait_in_sort": "stall"
+  },
+  "ractor_kb": 3,
+  "own_globals": [
+    "$stdin",
+    "$stdout",
+    "$stderr",
+    "$>",
+    "$DEBUG",
+    "$VERBOSE",
+    "$!",
+    "$@",
+    "$~",
+    "$_",
+    "$/",
+    "$&",
+    "$`",
+    "$'",
+    "$+"
+  ],
+  "closed": true,
+  "constants": [
+    "ADC",
+    "AbstractMethodError",
+    "Addrinfo",
+    "ArgumentError",
+    "Array",
+    "Base64",
+    "BasicSocket",
+    "BasicSocket::IOCompat",
+    "CRC",
+    "Data",
+    "Dir",
+    "ENVClass",
+    "EOFError",
+    "ESP32",
+    "ESP32::ConnectTimeout",
+    "ESP32::WiFi",
+    "ESP32::WiFi::Auth",
+    "Editor",
+    "Editor::Base",
+    "Editor::Buffer",
+    "Editor::Line",
+    "Editor::Screen",
+    "Enumerable",
+    "Exception",
+    "FalseClass",
+    "File",
+    "File::Stat",
+    "Float",
+    "FloatDomainError",
+    "FrozenError",
+    "GC",
+    "GPIO",
+    "GPIO::Error",
+    "Hash",
+    "I2C",
+    "IO",
+    "IO::ConsoleRead",
+    "IOError",
+    "IRQ",
+    "IRQ::IRQInstance",
+    "IRQ::SOURCE",
+    "IndexError",
+    "Integer",
+    "Interrupt",
+    "Kernel",
+    "KeyError",
+    "Littlefs",
+    "Littlefs::Dir",
+    "Littlefs::File",
+    "Littlefs::Stat",
+    "Littlefs::VFSMethods",
+    "LoadError",
+    "LocalJumpError",
+    "Machine",
+    "Math",
+    "Math::DomainError",
+    "MbedTLS",
+    "MbedTLS::CMAC",
+    "MbedTLS::Cipher",
+    "MbedTLS::Digest",
+    "MbedTLS::HMAC",
+    "MbedTLS::PKey",
+    "MbedTLS::PKey::EC",
+    "MbedTLS::PKey::PKeyBase",
+    "MbedTLS::PKey::PKeyError",
+    "MbedTLS::PKey::RSA",
+    "Module",
+    "Net",
+    "Net::MQTT",
+    "Net::MQTT::Client",
+    "Net::MQTT::ConnectionError",
+    "Net::MQTT::MQTTError",
+    "Net::MQTT::ProtocolError",
+    "Net::NTP",
+    "Net::NTP::Packet",
+    "Network",
+    "Network::ConnectTimeout",
+    "Network::WiFi",
+    "NilClass",
+    "NoMatchingPatternError",
+    "NoMemoryError",
+    "NotImplementedError",
+    "Numeric",
+    "Object",
+    "ObjectSpace",
+    "PWM",
+    "PicoLine",
+    "PicoLine::Question",
+    "PicoModem",
+    "PicoModemNullIO",
+    "PicoModemStringReader",
+    "PicoRubyVM",
+    "PicoRubyVM::InstructionSequence",
+    "Proc",
+    "PulseCounter",
+    "RMT",
+    "RNG",
+    "Ractor",
+    "Ractor::ClosedError",
+    "Ractor::Error",
+    "Ractor::IsolationError",
+    "Ractor::MovedError",
+    "Ractor::MovedObject",
+    "Ractor::Port",
+    "Ractor::RemoteError",
+    "Ractor::UnsafeError",
+    "Random",
+    "Random::Formatter",
+    "Range",
+    "RangeError",
+    "Refinement",
+    "RegexpError",
+    "RuntimeError",
+    "SK6812",
+    "SPI",
+    "SSLContext",
+    "SSLSocket",
+    "Sandbox",
+    "ScriptError",
+    "Shell",
+    "Shell::Job",
+    "Shell::Parser",
+    "Shell::Pipeline",
+    "Shell::Pipeline::PipeIO",
+    "Shell::Tokenizer",
+    "Signal",
+    "SignalException",
+    "Socket",
+    "Socket::Constants",
+    "SocketDNSResolver",
+    "SocketError",
+    "StandardError",
+    "String",
+    "Symbol",
+    "SyntaxError",
+    "SystemStackError",
+    "TCPServer",
+    "TCPSocket",
+    "Task",
+    "Task::Error",
+    "Task::Queue",
+    "Thread",
+    "Thread::Backtrace",
+    "Thread::Backtrace::Location",
+    "Time",
+    "Time::Strftime",
+    "Time::TimeMethods",
+    "TrueClass",
+    "TypeError",
+    "UART",
+    "UDPSocket",
+    "UNIXServer",
+    "UNIXSocket",
+    "VFS",
+    "VFS::Dir",
+    "VFS::File",
+    "Vim",
+    "Watchdog",
+    "YAML",
+    "YAML::AliasesNotEnabled",
+    "YAML::AnchorNotDefined",
+    "YAML::BadAlias",
+    "YAML::DisallowedClass",
+    "YAML::Exception",
+    "YAML::SyntaxError",
+    "ZeroDivisionError"
+  ],
+  "raises": {
+    "ADC": [
+      "new"
+    ],
+    "BasicSocket": [
+      "get_cursor_position",
+      "open",
+      "wait_terminal"
+    ],
+    "Dir": [
+      "chdir",
+      "delete",
+      "exist?",
+      "getwd",
+      "mkdir",
+      "new",
+      "pwd",
+      "rmdir",
+      "unlink"
+    ],
+    "ENVClass": [
+      "new"
+    ],
+    "ESP32::WiFi": [
+      "connect_timeout",
+      "dhcp_supplied?",
+      "disconnect",
+      "init",
+      "initialized?",
+      "ipv4_address",
+      "ipv4_gateway",
+      "ipv4_netmask",
+      "link_connected?",
+      "tcpip_link_status",
+      "tcpip_link_status_name"
+    ],
+    "Editor": [
+      "get_screen_size"
+    ],
+    "Editor::Base": [
+      "new"
+    ],
+    "File": [
+      "contiguous?",
+      "directory?",
+      "exist?",
+      "file?",
+      "new",
+      "rename"
+    ],
+    "File::Stat": [
+      "new"
+    ],
+    "GC": [
+      "debt_limit",
+      "debt_limit=",
+      "scheduler_driven",
+      "scheduler_driven="
+    ],
+    "GPIO": [
+      "high_at?",
+      "low_at?",
+      "new",
+      "open_drain_at",
+      "pull_down_at",
+      "pull_up_at",
+      "read_at",
+      "set_dir_at",
+      "set_function_at",
+      "write_at"
+    ],
+    "I2C": [
+      "new"
+    ],
+    "IO": [
+      "get_cursor_position",
+      "open",
+      "wait_terminal"
+    ],
+    "IRQ": [
+      "bind",
+      "peek_event",
+      "register",
+      "register_gpio",
+      "simulate",
+      "take",
+      "unbind",
+      "unregister",
+      "unregister_gpio"
+    ],
+    "IRQ::IRQInstance": [
+      "new"
+    ],
+    "Littlefs": [
+      "unixtime_offset=",
+      "vfs_methods"
+    ],
+    "Littlefs::Dir": [
+      "new"
+    ],
+    "Littlefs::File": [
+      "new",
+      "open"
+    ],
+    "Machine": [
+      "board_millis",
+      "bootsel_pressed?",
+      "busy_wait_ms",
+      "check_signal",
+      "debug_puts",
+      "delay_ms",
+      "exit",
+      "get_hwclock",
+      "poll_signal",
+      "read_memory",
+      "set_hwclock",
+      "stack_usage",
+      "tud_mounted?",
+      "tud_task",
+      "unique_id",
+      "uptime_formatted",
+      "uptime_us"
+    ],
+    "MbedTLS::Cipher": [
+      "ciphers",
+      "new"
+    ],
+    "MbedTLS::Digest": [
+      "new"
+    ],
+    "MbedTLS::HMAC": [
+      "new"
+    ],
+    "MbedTLS::PKey::EC": [
+      "generate",
+      "new"
+    ],
+    "MbedTLS::PKey::RSA": [
+      "generate",
+      "new"
+    ],
+    "Net::NTP": [
+      "get"
+    ],
+    "ObjectSpace": [
+      "count_objects",
+      "each_object"
+    ],
+    "PWM": [
+      "new"
+    ],
+    "PicoModem": [
+      "handle_file_read"
+    ],
+    "PicoRubyVM": [
+      "alloc_profile",
+      "alloc_profiling_result",
+      "alloc_start_profiling",
+      "alloc_stop_profiling",
+      "memory_statistics"
+    ],
+    "PicoRubyVM::InstructionSequence": [
+      "compile",
+      "eval",
+      "new"
+    ],
+    "PulseCounter": [
+      "new"
+    ],
+    "RMT": [
+      "new"
+    ],
+    "RNG": [
+      "random_int",
+      "random_string",
+      "uuid"
+    ],
+    "SK6812": [
+      "new"
+    ],
+    "SPI": [
+      "init",
+      "new"
+    ],
+    "SSLContext": [
+      "new"
+    ],
+    "SSLSocket": [
+      "new",
+      "open"
+    ],
+    "Sandbox": [
+      "new"
+    ],
+    "Shell": [
+      "bootstrap",
+      "get_device",
+      "next_executable",
+      "setup_root_volume",
+      "setup_system_executables",
+      "setup_system_files"
+    ],
+    "Shell::Job": [
+      "new"
+    ],
+    "Signal": [
+      "list",
+      "raise",
+      "trap"
+    ],
+    "Socket": [
+      "get_cursor_position",
+      "gethostname",
+      "open",
+      "wait_terminal"
+    ],
+    "SocketDNSResolver": [
+      "new",
+      "resolve_host"
+    ],
+    "TCPServer": [
+      "get_cursor_position",
+      "new",
+      "open",
+      "wait_terminal"
+    ],
+    "TCPSocket": [
+      "get_cursor_position",
+      "new",
+      "open",
+      "wait_terminal"
+    ],
+    "Task": [
+      "current",
+      "get",
+      "list",
+      "run",
+      "stat",
+      "tick"
+    ],
+    "Task::Queue": [
+      "new"
+    ],
+    "UART": [
+      "new"
+    ],
+    "UDPSocket": [
+      "get_cursor_position",
+      "new",
+      "open",
+      "wait_terminal"
+    ],
+    "UNIXServer": [
+      "get_cursor_position",
+      "open",
+      "wait_terminal"
+    ],
+    "UNIXSocket": [
+      "get_cursor_position",
+      "open",
+      "wait_terminal"
+    ],
+    "VFS": [
+      "chdir",
+      "chmod",
+      "contiguous?",
+      "directory?",
+      "exist?",
+      "mkdir",
+      "mount",
+      "pwd",
+      "rename",
+      "sanitize_and_split",
+      "split",
+      "unlink",
+      "unmount",
+      "volume_index"
+    ],
+    "VFS::Dir": [
+      "open"
+    ],
+    "VFS::File": [
+      "open"
+    ],
+    "Watchdog": [
+      "caused_reboot?",
+      "disable",
+      "enable",
+      "enable_caused_reboot?",
+      "feed",
+      "get_count",
+      "reboot",
+      "start_tick",
+      "update"
+    ],
+    "YAML": [
+      "add_builtin_type",
+      "add_domain_type",
+      "add_tag",
+      "domain_types",
+      "dump_tags",
+      "load_tags",
+      "remove_type"
+    ]
+  },
+  "kernel_raises": [
+    "binding",
+    "each_line_from_files_or_stdin",
+    "eval",
+    "exit",
+    "extern",
+    "load",
+    "require_relative",
+    "system",
+    "trap",
+    "usleep"
+  ]
+}

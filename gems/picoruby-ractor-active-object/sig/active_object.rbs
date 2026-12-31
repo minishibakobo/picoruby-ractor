@@ -1,0 +1,45 @@
+class Ractor
+  # The object lives in a Ractor of its own; `new` returns a shareable proxy of it.
+  class ActiveObject
+    class Error < ::Ractor::Error
+    end
+
+    class Proxy
+      def active_object_class: () -> singleton(ActiveObject)
+      def sync_send: (Symbol | String name, *untyped args, **untyped kwargs) ?{ (*untyped) -> untyped } -> untyped
+      def async_send: (Symbol | String name, *untyped args, **untyped kwargs) ?{ (*untyped) -> untyped } -> nil
+      def future_send: (Symbol | String name, *untyped args, **untyped kwargs) ?{ (*untyped) -> untyped } -> Future
+    end
+
+    class Future
+      def wait: () -> self
+      def value: () -> untyped
+      def resolved?: () -> bool
+      def rejected?: () -> bool
+    end
+
+    def self.proxy_class: () -> singleton(Proxy)
+    # The caller waits for the result, does not wait, or gets a Future
+    def self.sync: (*Symbol names) -> untyped
+    def self.async: (*Symbol names) -> untyped
+    def self.future: (*Symbol names) -> untyped
+    def self.invocation_policy: (Symbol name) -> (:sync | :async | :future)
+    def on_async_exception: (Exception exception, Symbol method_name) -> void
+  end
+
+  class ActorHash < ActiveObject
+    def set: (untyped key, untyped value) -> untyped
+    def increment: (untyped key, ?Numeric by) -> untyped
+    def []: (untyped key) -> untyped
+    def key?: (untyped key) -> bool
+    def keys: () -> Array[untyped]
+    def to_h: () -> Hash[untyped, untyped]
+    def fetch: (untyped key) -> untyped
+             | (untyped key, untyped default) -> untyped
+             | (untyped key) { (untyped) -> untyped } -> untyped
+    # The block runs where the Hash is and gets it, and the arguments
+    def call: (*untyped args) { (*untyped) -> untyped } -> untyped
+    def async_call: (*untyped args) { (*untyped) -> untyped } -> nil
+    def future_call: (*untyped args) { (*untyped) -> untyped } -> ActiveObject::Future
+  end
+end

@@ -1,0 +1,8 @@
+# The program of this directory, checked as an application would check its own: see docs/lint.md
+D = Steep::Diagnostic
+
+target :app do
+  Dir['../../gems/*/sig'].each { |dir| signature dir }
+  check 'app.rb'
+  configure_code_diagnostics(D::Ruby.default)
+end
