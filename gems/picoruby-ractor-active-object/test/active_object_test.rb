@@ -1,3 +1,5 @@
+MAIN = self
+
 class ActiveObjectTest < Picotest::Test
   class Counter < Ractor::ActiveObject
     def initialize = @counts = Hash.new(0)
@@ -9,7 +11,7 @@ class ActiveObjectTest < Picotest::Test
 
   COUNTER = Counter.new
 
-  def test_example_active_object
+  def test_several_ractors_send_to_one_object
     4.times.map { |i|
       Ractor.new(i) { |id| 10.times { |j| COUNTER.hit(j.even? ? "/" : "/item/#{id}") } }
     }.each(&:join)
@@ -18,11 +20,11 @@ class ActiveObjectTest < Picotest::Test
 
   LOG = Ractor::ActorHash.new
 
-  def test_example_actor_hash
+  def test_a_block_runs_where_the_hash_is
     3.times.map { |i|
-      Ractor.new(i) { |id| LOG.async_call(id) { |h, me| (h[:log] ||= []) << me } }
+      Ractor.new(i) { |id| LOG.async_call(id) { |h, me| h[me] = me * me } }
     }.each(&:join)
-    assert_equal [0, 1, 2], LOG.call { |h| h[:log].sort }
+    assert_equal [0, 1, 4], LOG.call { |h| h.values.sort }
   end
 
   def test_an_exception_reaches_the_caller
@@ -44,5 +46,10 @@ class ActiveObjectTest < Picotest::Test
     assert_equal 5, h[:a]
     assert_equal [:a], h.keys
     assert_equal :none, h.fetch(:b, :none)
+  end
+
+  # The build turns it off while it puts the files of ractor-sharing in
+  def test_require_relative_is_as_before
+    assert_false MAIN.singleton_methods.include?(:require_relative)
   end
 end

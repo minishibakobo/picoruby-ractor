@@ -1,66 +1,85 @@
-# ビルド
+# Building
 
-> **対象**: このgemを使う人（自分のアプリでRactorを使う人）
+> **For** users of this gem (people who use Ractors in their own apps)
 
-最初の動かし方は[README](../README.md#動かす)にあります。ここは、設定を変えるときと、wasmの手順です。
+The first steps are in the [README](../README.md#try-it). This page is for changing the settings, and for wasm.
 
-以下、PicoRubyの作業ツリーの中で、このリポジトリを隣に置いた形で書きます。設定の名前、既定の値、gemの扱いは、このコミットのものです。確かめたPicoRubyは`bfe79ff14051f0820415361abd3821a69392cfed`です。
+The commands assume that you are in the PicoRuby working tree, with this repository next to it. The names of the settings, their defaults and the way gems are treated are those of this commit. The PicoRuby that we checked is `bfe79ff14051f0820415361abd3821a69392cfed`.
 
-## 設定
+## Settings
 
-多くの場合、変える必要はありません。設定は、Ractorの置き場所になるVM（Rubyを動かす本体）の数や、メモリの分け方を決めるものです。build configには次のように書きます。
+In most cases you do not need to change anything. The settings decide things such as the number of VMs that Ractors live in (a VM is what runs the Ruby code) and how memory is divided. You write them in the build config like this.
 
 ```ruby
 conf.gem(gemdir: "/path/to/picoruby-ractor/gems/picoruby-ractor") { |g| g.ractor vms: 4 }
 ```
 
-| 名前 | 環境変数 | 意味 | 書かないとき |
+| Name | Environment variable | Meaning | If you leave it out |
 |---|---|---|---|
-| `vms:` | `RACTOR_VMS` | Ractorが乗るVMの数。上限はmruby-taskが扱えるVMの数で決まり、`bfe79ff`の既定では7。同時に計算が進む数になる。`0`ならRactorごとに1つ、`:cores`なら使えるコアの数 | PCとLinuxは`:cores`、1スレッドのwasmは1、スレッドありのwasmとマイコンは0 |
-| `heap:` | `RACTOR_HEAP_BYTES` | VMごとの専用ヒープのバイト数。PicoRubyの`alloc_estalloc: true`と、GNU ldかlldが要る | 全体で1つのヒープ |
-| `share:` | `RACTOR_SHARE=1` | `:frozen`で、凍結した中身を共有する。64ビットだけで、先に[mrubyへ差分を当てる](design.md#凍結した中身の共有) | `:copy`。写して渡す |
-| `moved:` | `RACTOR_MOVED` | `:checked`か`:fast`。`move: true`で渡した後の使用を、[どこまで確かめるか](#moveした後の使用を確かめる) | `:checked`。どこに残した参照からでも例外にする |
-| `gems:` | | Ractorの中でも使うCのgemの名前 | |
+| `vms:` | `RACTOR_VMS` | The number of VMs that Ractors live in, which is also how many computations run at the same time. The limit comes from the number of VMs that mruby-task can handle, and is 7 with the defaults of `bfe79ff`. `0` gives each Ractor its own, and `:cores` makes as many as there are usable cores | `:cores` on PCs and Linux, 1 on single-threaded wasm, 0 on wasm with threads and on microcontrollers |
+| `heap:` | `RACTOR_HEAP_BYTES` | The size in bytes of a heap for each VM. Needs `alloc_estalloc: true` of PicoRuby, and GNU ld or lld | One heap for everything |
+| `share:` | `RACTOR_SHARE=1` | `:frozen` shares frozen contents. 64 bits only, and you have to [patch mruby](design.md#sharing-frozen-contents) first | `:copy`: they are copied when passed |
+| `moved:` | `RACTOR_MOVED` | `:checked` or `:fast`: [how thoroughly](#checking-for-uses-after-a-move) uses after `move: true` are found | `:checked`: any reference that is left raises an exception |
+| `gems:` | | The names of more gems with C code that Ractors may use | |
 
-- build configと環境変数の両方に書くと、build configが勝ちます。`vms: 0`と`vms: 4`の違いは[設定で変わる作り](design.md)にあります。
-- 付属の`build_config/host.rb`は環境変数で設定します。32ビットにする`RACTOR_BITS=32`などの一覧は、ファイルの先頭にあります。
-- 設定を変えるときは、`RACTOR_TARGET=名前`で出力先を分けます。同じ出力先のままだと、前の設定の物が混ざることがあります。
+- If you set something in both the build config and the environment, the build config wins. [What the settings change](design.md) explains the difference between `vms: 0` and `vms: 4`.
+- The `build_config/host.rb` in this repository is set with environment variables. They are listed at the top of the file, with others such as `RACTOR_BITS=32`, which makes a 32-bit build.
+- When you change a setting, give the build its own output directory with `RACTOR_TARGET=name`. In the same directory, parts built with the old setting may remain.
 
-## moveした後の使用を確かめる
+## The gems that a build downloads
 
-`move: true`で渡した物は、送った側では使えなくなります。`moved: :checked`（既定）では、配列、Hash、インスタンス変数、ブロックに残した参照から使っても例外になります（[CRubyと同じく例外にならない書き方](cruby.md#書き方は同じで動きが違う)もあります）。
+`picoruby-ractor-active-object` and `picoruby-ractor-pipeline` build in gems by Koichi Sasada, which are not in this repository. A build that has one of them gets its gem with Git at the commit below, keeps it in `build/repos/` of PicoRuby, and compiles its files without any change. Later builds use what is there and do not download it again.
+
+| Gem in this repository | What it builds in | Commit | Variable |
+|---|---|---|---|
+| `picoruby-ractor-active-object` | [ko1/ractor-sharing](https://github.com/ko1/ractor-sharing), only `active_object` and `actor_hash` | `801f3f1572a4` | `RACTOR_SHARING_DIR` |
+| `picoruby-ractor-pipeline` | [ko1/ractor-pipeline](https://github.com/ko1/ractor-pipeline) | `e0dfbdc394ef` | `RACTOR_PIPELINE_DIR` |
+
+If the machine that builds cannot reach GitHub, get the gems on one that can, and name their directories with the variables.
+
+```sh
+git clone https://github.com/ko1/ractor-sharing && git -C ractor-sharing checkout 801f3f1572a4
+git clone https://github.com/ko1/ractor-pipeline && git -C ractor-pipeline checkout e0dfbdc394ef
+RACTOR_SHARING_DIR=/path/to/ractor-sharing RACTOR_PIPELINE_DIR=/path/to/ractor-pipeline MRUBY_CONFIG=... rake all
+```
+
+Both gems are under the MIT License. If you distribute your build, include their `LICENSE.txt` files.
+
+## Checking for uses after a move
+
+After you pass something with `move: true`, the sender can no longer use it. With `moved: :checked` (the default), you get an exception even when you use it through a reference that is left in an array, a Hash, an instance variable or a block. (As in CRuby, [some code does not raise](cruby.md#same-code-different-behavior).)
 
 ```ruby
 lines = ["a log line".dup]
 port.send(lines[0], move: true)
-lines.join("\n")   # TypeError。moved: :fast では、空の行になる
+lines.join("\n")   # TypeError. With moved: :fast, you get an empty line
 ```
 
-このために、物の型を見るたびにメモリを1回多く読みます。Ractorを使わないコードにもかかります。PicoRuby `bfe79ff`、64ビットのLinuxでは、多くの題材で差は数%まで、メモリは同じでした。AOT（`conf.aot`）を使うと7〜12%遅くなりました（[数字](benchmarks.md#moveした後の使用を確かめる費用)）。
+For this, one more read of memory is needed each time the type of an object is looked up, also in code that does not use Ractors. With PicoRuby `bfe79ff` on 64-bit Linux, most of our programs changed by a few percent at most, and used the same amount of memory. With AOT (`conf.aot`) they were 7 to 12% slower ([numbers](benchmarks.md#the-cost-of-checking-for-uses-after-a-move)).
 
-AOTで速さを優先するなら切れます。ローカル変数に残した参照は、切っても例外になります。
+If you use AOT and speed comes first, you can turn the check off. References in local variables still raise an exception.
 
 ```ruby
 conf.gem(gemdir: "/path/to/picoruby-ractor/gems/picoruby-ractor") { |g| g.ractor moved: :fast }
 ```
 
-- どちらでビルドしたかは、`Ractor.supports?(:checked_moves)`で分かります。
-- mrubyのソースは書き換えません。ビルドの出力先に、ヘッダ2つの写しを作って使います。このgemが知らない版のmrubyでは、ビルドがエラーで止まります。
-- 32ビットとwasmの付属の設定は`MRB_WORD_BOXING`なので、費用なしで確かめられます。`:fast`にしても変わりません。
+- `Ractor.supports?(:checked_moves)` tells you which way your build was made.
+- The source of mruby is not changed. The build makes copies of two header files in its output directory and uses those. If this gem does not know your version of mruby, the build stops with an error.
+- The configs in this repository for 32 bits and wasm use `MRB_WORD_BOXING`, where the check costs nothing. `:fast` makes no difference there.
 
-### メモリを減らしたいとき
+### To use less memory
 
-64ビットでも、`MRB_WORD_BOXING`を選ぶと、値1つが16バイトから8バイトになります。移動した物の使用も、費用なしで例外になります。gemを足す前に書きます。
+On 64 bits you can also choose `MRB_WORD_BOXING`, which stores each value in 8 bytes instead of 16. Uses after a move then raise an exception at no cost. Write this before you add the gem.
 
 ```ruby
 conf.cc.defines << "MRB_INT64" << "MRB_WORD_BOXING"
 ```
 
-同じ条件で、整数の配列は30%、Hashは19%、メモリが減りました。代わりに、63ビットに収まらない整数の計算は約1.9倍、AOTを使った題材は20〜32%、時間が増えました。凍結した中身の共有（`share: :frozen`）とは一緒に使えません。
+Under the same conditions, an array of integers took 30% less memory and Hashes took 19% less. In exchange, arithmetic with integers that do not fit in 63 bits took about 1.9 times as long, and programs with AOT took 20 to 32% longer. You cannot combine it with sharing frozen contents (`share: :frozen`).
 
-## ほかのgemを足す
+## Add the other gems
 
-`picoruby-ractor`と同じように、使うgemを1行ずつ足します。PCのビルド（`build_config/host.rb`）には、次の4行が最初から入っています。
+Add a line for each gem that you use, in the same way as for `picoruby-ractor`. The build for PCs (`build_config/host.rb`) already has these four.
 
 ```ruby
 here = "/path/to/picoruby-ractor"
@@ -70,27 +89,27 @@ conf.gem gemdir: "#{here}/gems/picoruby-ractor-active-object"
 conf.gem gemdir: "#{here}/gems/picoruby-ractor-pipeline"
 ```
 
-| gem | プログラムに書く`require` |
+| Gem | What your program requires |
 |---|---|
 | `picoruby-ractor-sharing` | `ractor-sharing` |
 | `picoruby-ractor-active-object` | `ractor-active-object` |
 | `picoruby-ractor-pipeline` | `ractor-pipeline` |
 | `picoruby-ractor-socket` | `ractor-socket` |
 
-使い方の見本は[examples/03_sharing.rb](../examples/03_sharing.rb)です。
+[examples/03_sharing.rb](../examples/03_sharing.rb) shows how to use them.
 
-## ソケットとWebサーバ
+## Sockets and web servers
 
-Ractorの中でソケットを使うには、専用のgemが要ります。LinuxのPCで、64ビットのときに使えます。macOSでは試していません。
+To use sockets inside a Ractor you need a gem for it. It works on 64-bit Linux on a PC. We have not tried macOS.
 
-`picoruby-socket`がOpenSSLを使うので、その開発用ファイルを先に入れます。Ubuntuなら`libssl-dev`、macOSならHomebrewの`openssl`です。macOSでは、Homebrewに入れた場所を自分で探します。ほかの場所にあるときは、`include/`と`lib/`のあるディレクトリを`OPENSSL_DIR`に渡します。
+`picoruby-socket` uses OpenSSL, so install its development files first: `libssl-dev` on Ubuntu, `openssl` from Homebrew on macOS. On macOS, the build finds the place where Homebrew keeps it. If yours is somewhere else, set `OPENSSL_DIR` to the directory that has its `include/` and `lib/`.
 
 ```sh
 RACTOR_WEB=1 RACTOR_TARGET=web MRUBY_CONFIG="$PWD/../picoruby-ractor/build_config/host.rb" rake all
 build/web/bin/picoruby server.rb
 ```
 
-自分のbuild configに入れるときは、ソケットのgemに設定を渡します。OpenSSLとのリンクも、この設定に入っています。
+In your own build config, pass this setting to the socket gem. It also links OpenSSL.
 
 ```ruby
 here = "/path/to/picoruby-ractor"
@@ -100,22 +119,22 @@ conf.gem gemdir: "#{here}/gems/picoruby-ractor"
 conf.gem gemdir: "#{here}/gems/picoruby-ractor-socket"
 ```
 
-Webサーバのpicobrickを使うなら、[picobrick-ractor](../examples/picobrick-ractor)の1行だけで、ソケットの設定も入ります。
+If you use the web server picobrick, the one line for [picobrick-ractor](../examples/picobrick-ractor) sets up the sockets too.
 
-## CのgemをRactorの中で使う
+## Use a gem with C code inside Ractors
 
-Cで書かれたgemは、使ってよいと登録したものだけがRactorの中で使えます。登録してよいのは、Cの`static`変数や大域変数に、VMの状態（クラス、オブジェクト、`mrb_state`など）を置いていないgemです。中身が決まった定数の表だけなら問題ありません。
+A gem written in C works inside a Ractor only if it is registered as safe. A gem may be registered if its C code keeps nothing that belongs to a VM (classes, objects, `mrb_state` and so on) in `static` or global variables. Tables of constants are fine.
 
-`bfe79ff`で確かめたgemは最初から登録してあります。一覧は`gems/picoruby-ractor/mrbgem.rake`の`safe_gems`です。ほかのgemは、ソースを確かめたうえで次のどちらかを書きます。
+The gems that we checked in `bfe79ff` are registered from the start. They are listed in `safe_gems` in `gems/picoruby-ractor/mrbgem.rake`. For any other gem, check its source, and then write one of these.
 
-- そのgemの`mrbgem.rake`に`def spec.ractor_safe? = true`
-- build configに`g.ractor gems: ["gemの名前"]`。例えばPicoRuby `bfe79ff`の`Dir`は、`gems: ["mruby-dir"]`と書くと4つのRactorから同時に使えました
+- `def spec.ractor_safe? = true` in the `mrbgem.rake` of that gem
+- `g.ractor gems: ["name-of-the-gem"]` in the build config. For example, with `gems: ["mruby-dir"]`, the `Dir` of PicoRuby `bfe79ff` worked from 4 Ractors at the same time
 
-Rubyだけで書かれたgemは、何もしなくて使えます。
+Gems written only in Ruby work without any of this.
 
 ## wasm
 
-[Emscripten](https://emscripten.org/)が要ります（確かめた版は7.0.0）。
+You need [Emscripten](https://emscripten.org/) (we checked version 7.0.0).
 
 ```sh
 source /path/to/emsdk/emsdk_env.sh
@@ -123,19 +142,19 @@ MRUBY_CONFIG="$PWD/../picoruby-ractor/build_config/wasm.rb" rake
 node ../picoruby-ractor/test/wasm.mjs build/picoruby-wasm-test/bin/picoruby.js ../picoruby-ractor/examples/01_first.rb
 ```
 
-| | 1スレッド（既定） | スレッドあり（`RACTOR_WASM_THREADS=16`） |
+| | One thread (default) | With threads (`RACTOR_WASM_THREADS=16`) |
 |---|---|---|
-| 計算が同時に進むか | 進まない。順番に少しずつ動く | 進む。fib(30)を4回で755 → 252ミリ秒 |
-| ページに要るHTTPヘッダー | なし | `Cross-Origin-Opener-Policy`と`Cross-Origin-Embedder-Policy` |
-| メインがRactorを待つ間 | ページは動き続ける | **ページが止まる** |
-| Ractorの数 | 1,000個で全体32 MB | 用意したスレッドの数まで。17個目で止まる |
+| Whether computations run at the same time | No. They take turns | Yes. fib(30) four times went from 755 to 252 ms |
+| HTTP headers that the page needs | None | `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy` |
+| While the main Ractor waits for another | The page keeps running | **The page stops** |
+| Number of Ractors | 1,000 take 32 MB in total | As many as there are threads. The 17th hangs |
 
-- 1スレッドでも、ページを止めずに多くの仕事を並べられます。まずこちらを使います。
-- Ractorの中からJavaScriptは呼べません。メインで呼び、結果をRactorへ送ります。
-- 外からのシグナルがPicoRubyに届かない環境では、`trap(:INT)`のブロックは動きません。PicoRuby `bfe79ff`のwasmがこれに当たり、NodeでCtrl+Cを押すとNodeごと止まります。
-- 付属の実行役を使わず、自分のJavaScriptからPicoRubyを少しずつ動かすとき（Cloudflare Workersなど）は、終わった`Task`の`close`を呼びます。閉じないと残り続け、だんだん遅くなります。Workersの開発用サーバでは動きましたが、本番では試していません。
-- 出力先の名前は`build/picoruby-wasm-test`で決まっています。2通り作るときは、PicoRubyのツリーを分けます。
+- Even with one thread you can run many jobs side by side without stopping the page. Try this one first.
+- A Ractor cannot call JavaScript. Call it in the main Ractor, and send the results to other Ractors.
+- Where signals from outside do not reach PicoRuby, the block of `trap(:INT)` does not run. This is the case for wasm in PicoRuby `bfe79ff`: pressing Ctrl+C in Node stops Node as a whole.
+- If you do not use the runner that comes with PicoRuby, and run PicoRuby step by step from your own JavaScript (on Cloudflare Workers, for example), call `close` on each `Task` that has finished. Otherwise they stay, and the program gets slower and slower. This worked on the development server of Workers. We have not tried it in production.
+- The name of the output directory is always `build/picoruby-wasm-test`. To make both kinds, use a separate PicoRuby tree for each.
 
-## ESP32-S3（QEMU）
+## ESP32-S3 (QEMU)
 
-R2P2-ESP32に足して、QEMUの中で動かせます。手順は[esp32/README.md](../esp32/README.md)にあります。実機では試していません。
+You can add this gem to R2P2-ESP32 and run it in QEMU. The steps are in [esp32/README.md](../esp32/README.md). We have not tried a real board.

@@ -1,5 +1,7 @@
 class Ractor
   module Pipeline
+    VERSION: String
+
     class Error < StandardError
     end
 

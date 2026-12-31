@@ -13,7 +13,7 @@ module RuboCop
         def on_send(node)
           return unless current?(node.receiver)
 
-          report(node, "Ractorが自分自身を待っている（#{node.method_name}）", ractor: false) { |target| target.outcome(:wait_for_itself) }
+          report(node, "A Ractor waits for itself with #{node.method_name}", ractor: false) { |target| target.outcome(:wait_for_itself) }
         end
       end
     end

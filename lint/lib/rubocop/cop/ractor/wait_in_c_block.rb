@@ -22,7 +22,7 @@ module RuboCop
           node.body&.each_node(:send) do |wait|
             next unless wait?(wait)
 
-            report(wait, "#{name} のブロックの中で待っている") { |target| target.outcome("wait_in_#{name}") }
+            report(wait, "This waits inside the block of #{name}") { |target| target.outcome("wait_in_#{name}") }
           end
         end
         alias on_numblock on_block

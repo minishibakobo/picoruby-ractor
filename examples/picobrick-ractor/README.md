@@ -1,34 +1,34 @@
-# picobrick-ractor: アプリを書き換えずに、Webサーバを速くする
+# picobrick-ractor: a faster web server, with no change to your app
 
-> **対象**: PicoRubyでWebサーバを動かす人。Ractorが何に効くかを、動く物で見たい人
+> **For** people who run a web server on PicoRuby, and for those who want to see in a working program what Ractors are good for
 
-[picobrick](https://github.com/minishibakobo/picobrick)は、PicoRubyで書かれた小さなWebサーバです。このディレクトリのmrbgem（`picoruby-picobrick-ractor`）をビルドに1行足すと、同じアプリが、接続ごとに1つのRactorで動きます。picobrickのソースも、アプリのソースも変えません。
+[picobrick](https://github.com/minishibakobo/picobrick) is a small web server written in PicoRuby. Add the mrbgem in this directory (`picoruby-picobrick-ractor`) to your build with one line, and the same app runs with one Ractor for each connection. Neither the source of picobrick nor that of your app changes.
 
-| 毎秒の件数、つないだままの32接続 | picobrickだけ | gemを足す |
+| Requests per second, 32 connections kept open | picobrick alone | With this gem |
 |---|---|---|
-| 短い返事 | 14,656 | **66,571** |
-| JSONを作って返す | 2,946 | **7,959** |
+| Short response | 14,656 | **66,571** |
+| Response built as JSON | 2,946 | **7,959** |
 
-重い計算を頼む人が2人いるとき、ほかの人が短い返事を待つ時間は、中央値で28.6ミリ秒から0.05ミリ秒になりました。[条件とほかの数字](#計測)は下にあります。
+While two clients asked for heavy computation, the median time that others waited for a short response went from 28.6 ms to 0.05 ms. The [conditions and the other numbers](#measurements) are below.
 
-## 足す
+## Add it
 
-自分のbuild configで、picobrickの行の下に足して、ビルドし直します。
+In your build config, add the line below the one for picobrick, and build again.
 
 ```ruby
 conf.gem github: 'minishibakobo/picobrick', path: 'mrbgems/picobrick-bin', checksum_hash: 'e048f5dd9bdf3a4f8c8ebeedeb37f785e8b176f2'
-conf.gem gemdir: "/path/to/picoruby-ractor/examples/picobrick-ractor"   # 足す行
+conf.gem gemdir: "/path/to/picoruby-ractor/examples/picobrick-ractor"   # the line to add
 ```
 
-`Picobrick::Server`、Rackのハンドラ（`Rackup::Handler::Picobrick`）、`picobrick`コマンドのどれから始めても効きます。Ractorとソケットのgemは、この1行で一緒に入ります。ビルドにOpenSSLの開発用ファイルが要ります（Ubuntuなら`libssl-dev`）。
+It works however you start the server: with `Picobrick::Server`, with the Rack handler (`Rackup::Handler::Picobrick`) or with the `picobrick` command. This one line also brings the gems for Ractors and sockets. The build needs the development files of OpenSSL (`libssl-dev` on Ubuntu).
 
-`conf.picoruby`は`conf.picoruby(alloc_estalloc: false)`と書くのをすすめます。書かないと、PicoRuby `bfe79ff`では、全部のRactorが、大きさの決まった1つのメモリを取り合います。
+We recommend `conf.picoruby(alloc_estalloc: false)` in place of a plain `conf.picoruby`. Without it, in PicoRuby `bfe79ff`, all Ractors compete for a single heap of a fixed size.
 
-確かめたのは、64ビットのLinux、PicoRuby `bfe79ff`、picobrick `e048f5d`（0.2.0）の組み合わせです。開き直すファイルの中身が違うpicobrickでは、黙って壊れないように、ビルドがエラーで止まります。
+We checked 64-bit Linux with PicoRuby `bfe79ff` and picobrick `e048f5d` (0.2.0). If the files that this gem reopens are different in your picobrick, the build stops with an error, so that nothing breaks silently.
 
-## 見本を動かす
+## Run the examples
 
-このリポジトリの[動かす](../../README.md#動かす)の用意をしたら、PicoRubyのディレクトリでビルドします。
+Prepare as in [Try it](../../README.md#try-it) of this repository, and build in the PicoRuby directory.
 
 ```sh
 RACTOR_WEB=1 RACTOR_TARGET=web MRUBY_CONFIG="$PWD/../picoruby-ractor/build_config/host.rb" rake all
@@ -38,24 +38,24 @@ cd ../picoruby-ractor/examples/picobrick-ractor
 kill %1
 ```
 
-[app.rb](app.rb)は、すぐ返す`/`と、素数を数える`/primes`のあるふつうのpicobrickのアプリです。[watch.rb](watch.rb)は、2人が`/primes`を頼み続ける横で、`/`の返事を待つ時間を測ります。
+[app.rb](app.rb) is an ordinary picobrick app, with a `/` that answers at once and a `/primes` that counts prime numbers. [watch.rb](watch.rb) measures how long `/` takes to answer while two clients keep asking for `/primes`.
 
 ```
 /        half of the answers within 0.3 ms, the slowest after 0.4 ms
 ```
 
-`RACTOR_WEB=tasks RACTOR_TARGET=web-tasks`でビルドすると、このgemを足さないpicobrickになります。同じことをすると、半分が23ミリ秒、いちばん遅い返事が32ミリ秒でした。
+Build with `RACTOR_WEB=tasks RACTOR_TARGET=web-tasks` to get picobrick without this gem. The same steps then gave half of the answers within 23 ms, and the slowest after 32 ms.
 
-| ファイル | 内容 |
+| File | What it is |
 |---|---|
-| [app.rb](app.rb) | `Picobrick::Server`のアプリ |
-| [config.ru](config.ru) | Rackのアプリ。`picobrick -p 8080 config.ru`で動かす |
-| [visits.rb](visits.rb) | 全部の接続で1つの数を増やす |
-| [watch.rb](watch.rb) | 重い処理の横で、返事を待つ時間を測る |
+| [app.rb](app.rb) | An app for `Picobrick::Server` |
+| [config.ru](config.ru) | A Rack app. Run it with `picobrick -p 8080 config.ru` |
+| [visits.rb](visits.rb) | All connections add to one counter |
+| [watch.rb](watch.rb) | Measures the wait for a response next to heavy work |
 
-## 外側の変数を使うアプリ
+## Apps that use outer variables
 
-Ractorは、後から変わるかもしれない物を共有できません。アプリがそういう物を使っていると、サーバは起動した時に理由を1行出し、もとのpicobrickと同じTaskで動きます。結果は変わりませんが、速くもなりません。
+Ractors cannot share anything that may change later. If your app uses such a thing, the server prints one line with the reason when it starts, and runs with Tasks like picobrick alone. The responses are the same, but not faster.
 
 ```ruby
 visits = 0
@@ -64,84 +64,84 @@ Picobrick::Server.new(app: app).start
 # picobrick: a Task for each connection, not a Ractor: cannot make a shareable Proc because the outer variable 'visits' may be reassigned.
 ```
 
-速くするには、次のように書き換えます。
+To make it faster, rewrite the app like this.
 
-| アプリが使う物 | 書き換え方 |
+| What the app uses | How to rewrite it |
 |---|---|
-| 外側の変数の文字列、配列、Hash | 変えない物なら、`TABLE = Ractor.make_shareable(...)`と定数にする |
-| 接続どうしで一緒に変える物 | `Ractor::TVar`か`Ractor::LockHash`（`picoruby-ractor-sharing`）。見本は[visits.rb](visits.rb) |
-| `@name`のようなインスタンス変数（トップレベルでも） | 定数にする。変数を持つ物をアプリにするなら、`Ractor.make_shareable(app)`で凍結して渡す |
+| A string, array or Hash in an outer variable | If it never changes, make it a constant: `TABLE = Ractor.make_shareable(...)` |
+| Something that the connections change together | `Ractor::TVar` or `Ractor::LockHash` (`picoruby-ractor-sharing`). See [visits.rb](visits.rb) |
+| Instance variables such as `@name` (also at the top level) | Make them constants. If your app is an object with variables, freeze it with `Ractor.make_shareable(app)` before you pass it |
 | `method(:name)` | `->(request) { name(request) }` |
 
-## 動かない書き方
+## What does not work
 
-次の条件に当たるルートは、gemを足すと500になります。理由は標準エラーに出ます。起動した時には分からないので、足した後で全部のルートを一度ずつ呼んでください。
+With this gem, a route that meets one of these conditions answers with a 500. The reason goes to the standard error output. The server cannot tell this when it starts, so call every route once after you add the gem.
 
-| 条件 | PicoRuby `bfe79ff`での例 | 代わりに |
+| Condition | Examples in PicoRuby `bfe79ff` | Use instead |
 |---|---|---|
-| メインのRactorだけが読める | `$name`、`ENV`、中まで凍結していない定数（`NAME = "bob"`、`USERS = { ... }`）、そういう値の入ったクラスのインスタンス変数 | `Ractor.make_shareable`した定数にする |
-| Ractorの中で使えないgemを呼ぶ | 正規表現、`Dir` | `start_with?`、`split`、`include?`など。[足せるgem](../../docs/build.md#cのgemをractorの中で使う)もある |
-| Ractorの中でTaskを作る | `Task.new`、`Thread.new` | `Ractor.new` |
-| 凍結したアプリが自分の変数を書き換える | `call`の中の`@count += 1` | `Ractor::TVar` |
+| Only the main Ractor can read it | `$name`, `ENV`, constants that are not frozen all the way down (`NAME = "bob"`, `USERS = { ... }`), instance variables of a class that hold such values | A constant made with `Ractor.make_shareable` |
+| It calls a gem that does not work inside a Ractor | Regular expressions, `Dir` | `start_with?`, `split`, `include?` and so on. Some gems [can be added](../../docs/build.md#use-a-gem-with-c-code-inside-ractors) |
+| It creates a Task inside a Ractor | `Task.new`, `Thread.new` | `Ractor.new` |
+| A frozen app changes its own variables | `@count += 1` in `call` | `Ractor::TVar` |
 
-トップレベルのメソッド、自分のクラス、`JSON`、`File.read`は、そのまま使えます。
+Methods at the top level, your own classes, `JSON` and `File.read` work as they are.
 
-## 計測
+## Measurements
 
-2026年12月31日、4コアのLinux（x86_64）の仮想マシン、PicoRuby `bfe79ff`。サーバに3コア、測る側（wrk）に1コア。どちらも同じビルドの設定で、違いはこのgemの有無だけです。2秒を5回測った中央値で、かっこの中は最小と最大です。機械や版が変われば変わるので、大きさの目安として読んでください。
+December 31, 2026, on a Linux (x86_64) virtual machine with 4 cores and PicoRuby `bfe79ff`. The server had 3 cores and the client (wrk) had 1. Both columns use the same build settings and differ only in this gem. Each value is the median of 5 runs of 2 seconds, with the lowest and the highest in parentheses. The numbers change with the machine and the versions, so read them as rough sizes.
 
-| 毎秒の件数 | picobrickだけ | gemを足す |
+| Requests per second | picobrick alone | With this gem |
 |---|---|---|
-| 短い返事、32接続 | 14,656（13,885〜15,314） | 66,571（55,281〜69,167） |
-| 同、Rackのアプリ（`config.ru`） | 10,912（10,681〜11,137） | 38,006（33,807〜43,559） |
-| JSONを作って返す、32接続 | 2,946（2,900〜3,003） | 7,959（6,775〜9,071） |
-| 短い返事、1件ごとに新しい接続、16人 | 340（335〜341） | 14,477（14,165〜15,515） |
-| 短い返事、1接続だけ | 401（369〜468） | 15,665（15,524〜16,098） |
-| JSONを作って返す、1接続だけ | 311（259〜548） | 2,851（2,757〜2,920） |
-| JSONを作って返す、32接続、サーバが1コア | 2,905（2,860〜2,980） | 2,838（2,823〜2,944） |
-| 全員が1つの数を増やす（`TVar`）、32接続 | 12,872（12,272〜13,719） | 45,229（42,028〜54,398） |
-| 外側の変数に2,000件の表、1件ごとに新しい接続、16人 | 337（337〜339） | 2,575（2,493〜2,958） |
-| 同、表を定数に | 338（337〜342） | 26,488（19,975〜30,642） |
+| Short response, 32 connections | 14,656 (13,885–15,314) | 66,571 (55,281–69,167) |
+| Same, as a Rack app (`config.ru`) | 10,912 (10,681–11,137) | 38,006 (33,807–43,559) |
+| Response built as JSON, 32 connections | 2,946 (2,900–3,003) | 7,959 (6,775–9,071) |
+| Short response, a new connection for each request, 16 clients | 340 (335–341) | 14,477 (14,165–15,515) |
+| Short response, a single connection | 401 (369–468) | 15,665 (15,524–16,098) |
+| Response built as JSON, a single connection | 311 (259–548) | 2,851 (2,757–2,920) |
+| Response built as JSON, 32 connections, server on 1 core | 2,905 (2,860–2,980) | 2,838 (2,823–2,944) |
+| All add to one counter (`TVar`), 32 connections | 12,872 (12,272–13,719) | 45,229 (42,028–54,398) |
+| A table of 2,000 entries in an outer variable, a new connection for each request, 16 clients | 337 (337–339) | 2,575 (2,493–2,958) |
+| Same, with the table in a constant | 338 (337–342) | 26,488 (19,975–30,642) |
 
-| 重い計算を頼む人の横で、短い返事を待つ時間（ミリ秒） | picobrickだけ | gemを足す |
+| Wait for a short response next to clients that ask for heavy computation (ms) | picobrick alone | With this gem |
 |---|---|---|
-| 2人、中央値 | 28.6（28.5〜28.6） | 0.05（0.05〜0.06） |
-| 2人、遅い1% | 37.1（31.7〜38.7） | 0.28（0.24〜0.31） |
-| 8人、中央値 | 98.2（97.9〜102） | 12.2（12.2〜12.2） |
-| 8人、遅い1% | 103（102〜110） | 12.4（12.4〜23.4） |
+| 2 of them, median | 28.6 (28.5–28.6) | 0.05 (0.05–0.06) |
+| 2 of them, slowest 1% | 37.1 (31.7–38.7) | 0.28 (0.24–0.31) |
+| 8 of them, median | 98.2 (97.9–102) | 12.2 (12.2–12.2) |
+| 8 of them, slowest 1% | 103 (102–110) | 12.4 (12.4–23.4) |
 
-| メモリ（PSS、MB） | picobrickだけ | gemを足す |
+| Memory (PSS, MB) | picobrick alone | With this gem |
 |---|---|---|
-| 起動した直後 | 4.3（4.3〜4.34） | 5.02（5.01〜5.03） |
-| 待っている接続が500本 | 8.75（8.75〜8.78） | 10.2（10.2〜10.2） |
+| Right after the start | 4.3 (4.3–4.34) | 5.02 (5.01–5.03) |
+| With 500 waiting connections | 8.75 (8.75–8.78) | 10.2 (10.2–10.2) |
 
-- **1コアでは速くなりません。** 重い返事を分け合うコアがないためです。
-- **外側の変数の大きな表は、接続のたびに写ります。** 定数にすると写りません。
-- **計算を頼む人がコアの数を超えると、短い返事も順番を待ちます。** それでも8分の1ほどでした。
-- picobrickだけの1接続が遅いのは、メインのVMがソケットを約4ミリ秒ごとに見るためです。新しい接続が毎秒約340件で止まるのは、10ミリ秒ごとに見に行くためです。
+- **It is not faster on 1 core.** There are no other cores to share the heavy responses with.
+- **A large table in an outer variable is copied for each connection.** In a constant it is not.
+- **Once more clients ask for computation than there are cores, short responses wait their turn too.** Even then, the wait was about an eighth.
+- picobrick alone is slow with a single connection because the main VM looks at its sockets about every 4 ms. It stops at about 340 new connections per second because it looks for them every 10 ms.
 
-測り直すには`rake speed:picobrick`を使います。
+To measure again, use `rake speed:picobrick`.
 
-## 開き直している所
+## What it reopens
 
-[mrblib/picobrick_ractor.rb](mrblib/picobrick_ractor.rb)だけです。`Picobrick::Server#accept_loop`を置き換えます。
+Only [mrblib/picobrick_ractor.rb](mrblib/picobrick_ractor.rb) does this. It replaces `Picobrick::Server#accept_loop`.
 
-1. アプリを、ほかのRactorへ渡せる形にする。できなければ、もとの`accept_loop`を呼ぶ
-2. 待ち受けのRactorを1つ作り、ソケットを`move: true`で渡す
-3. 接続が来るたびに、そのRactorが新しいRactorを作り、接続を渡す。読み書きは、picobrickの`serve`がする
+1. It turns the app into something that can go to other Ractors. If it cannot, it calls the original `accept_loop`
+2. It creates one Ractor that listens, and passes it the socket with `move: true`
+3. For each connection, that Ractor creates a new Ractor and passes it the connection. The `serve` of picobrick does the reading and writing
 
-ほかに、同時に来た接続の待ち行列を5本から1,024本に増やし、picobrickの定数を凍結します。
+It also raises the number of connections that can wait to be accepted from 5 to 1,024, and freezes the constants of picobrick.
 
-## 限界
+## Limits
 
-PicoRuby `bfe79ff`とpicobrick `e048f5d`の組み合わせで確かめたものです。
+We checked these with PicoRuby `bfe79ff` and picobrick `e048f5d`.
 
-| | picobrickだけ | gemを足す |
+| | picobrick alone | With this gem |
 |---|---|---|
-| つないだままの接続が1,000本を超える | 新しい接続を落とす | 1,500本でも答えた |
-| 行の途中まで送って止まった接続がある | 1本でCPUを1コア使い切る | 使わない |
-| `keep_alive_timeout` | 効かない | 効かない |
-| Ctrl+C | 止まらない | 止まらない。`kill`で止める |
-| `shutdown`した後の、つないだままの接続 | 次の返事で切れる | 相手が切るか、`max_keep_alive_requests`まで続く |
+| More than 1,000 connections kept open | Drops new connections | Still answered with 1,500 |
+| A connection that sends half a line and stops | A single one uses up a whole CPU core | Uses no CPU |
+| `keep_alive_timeout` | Has no effect | Has no effect |
+| Ctrl+C | Does not stop it | Does not stop it. Use `kill` |
+| Connections kept open after `shutdown` | Closed with the next response | Go on until the client closes them or `max_keep_alive_requests` is reached |
 
-止まった接続は切れずに残ります。外に公開するなら、前に置くサーバなどで時間を切ってください。
+A connection that has stopped is never closed. If your server is open to the public, close such connections after some time in a server that you put in front of it, or by similar means.

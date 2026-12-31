@@ -32,7 +32,7 @@ module RuboCop
               next unless name && names.include?(name)
               next if statements[0...i].none? { |s| s.class_type? && s.identifier.short_name == name } && !builtin?(name)
 
-              report(statement, "#{name} を、それを使うRactorを作った後で変えている。動いているRactorには届かない",
+              report(statement, "#{name} changes after the creation of a Ractor that uses it, and a running Ractor does not see the change",
                      range: statement.class_type? ? statement.identifier : statement, ractor: false) do |target|
                 target.outcome(:late_class_change) if program.reached?(block, target)
               end

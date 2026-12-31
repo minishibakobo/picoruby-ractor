@@ -1,8 +1,8 @@
 # picoruby-ractor
 
-> **対象**: PicoRubyのプログラムで`Ractor`を使いたい人。このgemを直す人は[開発](#開発)へ
+> **For** people who want to use `Ractor` in a PicoRuby program. To change this gem itself, go to [Development](#development).
 
-PicoRubyで、CRuby 4.1と同じ書き方の`Ractor`を使えるようにするライブラリ（mrbgem）です。重い計算を複数のコアに分けたり、多くの接続を同時にさばいたりできます。mruby版のPicoRuby用で、mruby/c版（FemtoRuby）は[未対応](#動く環境)です。
+This library (an mrbgem) gives PicoRuby a `Ractor` that is written the same way as in CRuby 4.1. Use it to spread heavy computation over several cores, or to serve many connections at the same time. It is for the PicoRuby that runs on mruby. The one that runs on mruby/c (FemtoRuby) is [not supported](#where-it-runs).
 
 ```ruby
 require 'ractor'
@@ -13,14 +13,14 @@ ractors = [20, 21, 22, 23].map { |n| Ractor.new(n) { |x| fib(x) } }
 p ractors.map(&:value)   # => [6765, 10946, 17711, 28657]
 ```
 
-`Ractor.new`に渡したブロックは、すぐに動き始めます。4コアの機械なら、4つの計算が同時に進みます。`value`は、終わるのを待って結果を受け取ります。
+The block given to `Ractor.new` starts running at once. On a machine with 4 cores, the four computations run at the same time. `value` waits for a Ractor to finish and returns its result.
 
-動いているRactorに、後から仕事を送ることもできます。
+You can also send work to a Ractor that is already running.
 
 ```ruby
 counter = Ractor.new do
   words = 0
-  while (line = Ractor.receive)   # 届くまで待つ。nilが届いたら終わる
+  while (line = Ractor.receive)   # waits for a message; nil ends the loop
     words += line.split.size
   end
   words
@@ -31,123 +31,127 @@ counter << nil
 p counter.value   # => 5
 ```
 
-書くときの決まりは3つです。
+There are three rules to remember.
 
-- メソッドとクラスは、上の`fib`のように、ブロックの中でそのまま使えます。
-- 外側の変数にある文字列や配列は、直には使えません（`Ractor::IsolationError`になります）。引数か`<<`で渡すと、写しが届きます。
-- ブロックの中で起きた例外は、`value`を呼んだ所で`Ractor::RemoteError`になります。
+- Methods and classes work inside the block as they are, like `fib` above.
+- Strings and arrays in outer variables cannot be used directly (you get a `Ractor::IsolationError`). Pass them as arguments or with `<<`, and the Ractor gets a copy.
+- An exception raised in the block becomes a `Ractor::RemoteError` where you call `value`.
 
-**試作です。** 版の付いたリリースはなく、クラスの作りも使い方も変わることがあります。ここと`docs/`の内容は、PicoRuby `bfe79ff`との組み合わせのものです。このコミットのgemで動かし直したのは、Linux（x86_64と32ビット）とwasm（既定の1スレッド）です。ESP32-S3の結果、CRubyとの比較、計測の数字は、少し前のgemで確かめたものです。
+**This is a prototype.** There are no versioned releases, and both the classes and the way you use them may change. This page and `docs/` describe the gem together with PicoRuby `bfe79ff`. We ran the tests with the gem of this commit on Linux (x86_64). The results for 32-bit Linux, wasm, macOS and the ESP32-S3, the comparison with CRuby and the measurements are from a slightly older version of the gem.
 
-## 向いていること
+## What it is good for
 
-- **ログの集計や画像の変換のような、重い計算を分ける。** 4コアなら、分けない同じPicoRubyのプログラムと比べて、およそ2〜4倍速くなります。まずコアの数に分け、1つが数十ミリ秒以上かかる仕事から試すのが目安です。PicoRubyに元からある`Task`と`Thread`では、計算を分けても速くなりません。
-- **WebサーバやWebSocketで、多くの接続を同時にさばく。** 待っているRactorが1,000個で、プロセス全体が約8 MBです。CRuby 4.1.0のRactorでは約54 MBです。
-- **裏で計算しながら、表の応答を止めない。**
+- **Splitting heavy computation, such as summing up logs or converting images.** With 4 cores, it is about 2 to 4 times as fast as the same PicoRuby program without the split. As a starting point, split the work into as many parts as you have cores, and try it on parts that take tens of milliseconds or more. `Task` and `Thread`, which PicoRuby already has, do not make computation faster.
+- **Serving many connections at the same time, in a web server or over WebSocket.** With 1,000 waiting Ractors, the whole process takes about 8 MB. With the Ractors of CRuby 4.1.0 it takes about 54 MB.
+- **Computing in the background while the foreground stays responsive.**
 
-次の場合は、ほかの物が向きます。
+In these cases, something else fits better.
 
-- **待つ相手が数十くらいで、計算が軽い**: 元からある`Task`で間に合います。境目は[使い分け](docs/guide.md)にあります。
-- **計算そのものの速さがいちばん大事**: どちらも分けずに1本で動かすと、CRubyの方が、単純な計算で約2倍、JSONの読み取りが中心の処理で約10倍速いです。
+- **You wait for a few dozen things and compute little**: the `Task` that PicoRuby already has is enough. [Which one to use](docs/guide.md) shows where the line is.
+- **Raw computing speed matters most**: when neither of them splits the work, CRuby is about 2 times as fast at simple arithmetic, and about 10 times as fast at work that mostly reads JSON.
 
-## 動く環境
+## Where it runs
 
-| 環境 | 確かめたこと |
+| Platform | What we checked |
 |---|---|
-| Linux（x86_64） | テストが全部通る |
-| ブラウザとNode.js（wasm） | wasmで動かせるテストは全部通る。既定では1スレッドなので、計算は速くならない |
-| ESP32-S3（QEMU） | 見本が動く。[通らないテスト](esp32/README.md#気をつけること)が1〜2件ある。実機では試していない |
-| macOS（Apple Silicon） | 27.3.1で、テストが全部通る。ソケットのgemは試していない |
-| Windows | 試していない |
-| Raspberry Pi Pico（RP2040、RP2350） | 動かない。この基板に合わせた部分（port）がまだない |
+| Linux (x86_64) | All tests pass |
+| Browsers and Node.js (wasm) | All tests that can run on wasm pass. It has one thread by default, so computation does not get faster |
+| ESP32-S3 (QEMU) | The examples run. One or two [tests do not pass](esp32/README.md#things-to-watch-out-for). Not tried on a real board |
+| macOS (Apple silicon) | All tests pass on 27.3.1. The socket gem has not been tried |
+| Windows | Not tried |
+| Raspberry Pi Pico (RP2040, RP2350) | Does not work. The part that adapts the gem to this board (its port) does not exist yet |
 
-**mruby/c版のPicoRuby（FemtoRuby）は未対応です。** このgemは、VMごとにメモリもクラスも別々に持つ作りに頼っています。VMどうしがそれらを共有し、同時に触る備えもない場合は、安全に並べて動かせません。PicoRuby `bfe79ff`に入っているmruby/cがこれに当たります。対応は今後の課題です。
+**The PicoRuby that runs on mruby/c (FemtoRuby) is not supported.** This gem relies on each VM having its own memory and its own classes. Where VMs share them, and nothing protects them from being used at the same time, VMs cannot safely run in parallel. This is the case for the mruby/c in PicoRuby `bfe79ff`. Support for it is future work.
 
-## 動かす
+## Try it
 
-LinuxとmacOSでの手順です。wasmは[ビルド](docs/build.md#wasm)、ESP32-S3は[専用の手順](esp32/README.md)にあります。
+These are the steps for Linux and macOS. For wasm, see [Building](docs/build.md#wasm); the ESP32-S3 has [its own steps](esp32/README.md).
 
-ビルドに、Git、CRuby（3.3で確かめました）、Cコンパイラ（LinuxではGCC、macOSではXcodeのコマンドラインツール）を使います。Ubuntuなら次で揃います（24.04で確かめました）。
+You need Git, CRuby (we used 3.3) and a C compiler (GCC on Linux, the Xcode command line tools on macOS). On Ubuntu, this installs them all (checked on 24.04).
 
 ```sh
 sudo apt-get install git ruby rake gcc make
 ```
 
-このリポジトリとPicoRubyを隣に並べて、ビルドします。取ってくる物は合わせて約1 GB、ビルドは4コアの機械で1分ほどです。
+Put this repository and PicoRuby side by side, and build. The downloads come to about 1 GB in total, and the build takes about a minute on a machine with 4 cores.
 
 ```sh
 git clone https://github.com/minishibakobo/picoruby-ractor
 git clone https://github.com/picoruby/picoruby
 cd picoruby
-git checkout bfe79ff14051f0820415361abd3821a69392cfed   # 動作を確かめた版
+git checkout bfe79ff14051f0820415361abd3821a69392cfed   # the version we checked
 git submodule update --init --recursive --depth 1
 MRUBY_CONFIG="$PWD/../picoruby-ractor/build_config/host.rb" rake all
 build/ractor/bin/picoruby ../picoruby-ractor/examples/01_first.rb
 ```
 
-最初に`6765`と`[2, 4, 6]`が出れば動いています。続く英語の文は、見本がわざと起こした例外です。自分のプログラムは、最後の行のファイル名を替えて動かします。ほかの見本は[examples/](examples)にあります。応用の見本は、Webサーバの[picobrick](https://github.com/minishibakobo/picobrick)を、アプリを書き換えずに速くする[picobrick-ractor](examples/picobrick-ractor)です。
+If it starts with `6765` and `[2, 4, 6]`, it works. The error messages after that come from exceptions that the example raises on purpose. To run your own program, put its file name in the last line. There are more examples in [examples/](examples). A larger one is [picobrick-ractor](examples/picobrick-ractor), which speeds up the web server [picobrick](https://github.com/minishibakobo/picobrick) without any change to your app.
 
-## 自分のビルドに入れる
+## Add it to your own build
 
-PicoRubyは、組み込むgemをbuild configというRubyのファイルに書いてビルドします。上の手順では`build_config/host.rb`がそれです。自分のbuild configがあるなら、`conf.gem`や`conf.gembox`が並んでいる所に次の1行を足して、ビルドし直します。`bfe79ff`以外の版のPicoRubyでは試していません。
+PicoRuby is built with the gems that are listed in a Ruby file, the build config. In the steps above, that is `build_config/host.rb`. If you have a build config of your own, add this line where the `conf.gem` and `conf.gembox` lines are, and build again. We have not tried any PicoRuby other than `bfe79ff`.
 
 ```ruby
 conf.gem gemdir: "/path/to/picoruby-ractor/gems/picoruby-ractor"
 ```
 
-プログラムの先頭には`require 'ractor'`と書きます。同時に動かす数やメモリの設定は[ビルド](docs/build.md)にありますが、多くの場合は変える必要がありません。
+Start your program with `require 'ractor'`. How many Ractors run at the same time and how they use memory can be set, as [Building](docs/build.md) explains, but most programs do not need it.
 
-## 主な制限
+## Main limits
 
-CRubyのRactorと同じ制限があります。例えば、グローバル変数と、`LIST = ["a"]`のように書き換えられる物が入った定数は、Ractorの中で読めません。定数は`LIST = Ractor.make_shareable(["a"])`と書けば読めます。
+The limits of CRuby's Ractors apply here too. For example, a Ractor cannot read global variables, or constants that hold something that can be changed, such as `LIST = ["a"]`. Written as `LIST = Ractor.make_shareable(["a"])`, the constant can be read.
 
-書き始めると、次の点によく当たります。
+These are the ones you are likely to meet first.
 
-- Ractorの中では`Task`と`Thread`を作れません（`Ractor::Error`になります）。代わりに`Ractor.new`を使います。
-- `Array.new(n) { }`、`Hash.new { }`、`sort { }`のブロックの中では、`receive`や`value`で待たないでください。ほかのRactorも止まることがあります。`each`や`map`の中なら待てます。
-- `make_shareable`で凍結した物も、既定では渡すたびに写します。大きな表を何度も渡すと遅くなります。
-- 何百個も作るときは、Ractorの中から作ります。プログラムの一番外側（メイン）で`Ractor.new`すると、1回に数ミリ秒かかることがあります。数個なら気にしなくて大丈夫です。
-- Ractorの中でソケットを使うには、[gemを足したビルド](docs/build.md#ソケットとwebサーバ)が要ります。
+- A Ractor cannot create a `Task` or a `Thread` (you get a `Ractor::Error`). Use `Ractor.new` instead.
+- Do not wait with `receive` or `value` inside the block of `Array.new(n) { }`, `Hash.new { }` or `sort { }`. Other Ractors may stop as well. Inside `each` or `map` you can wait.
+- By default, even an object frozen with `make_shareable` is copied each time you pass it. Passing a large table many times is slow.
+- To create hundreds of Ractors, create them from inside a Ractor. At the top level of the program (in the main Ractor), one `Ractor.new` can take several milliseconds. For just a few, this does not matter.
+- To use sockets inside a Ractor, you need [a build with one more gem](docs/build.md#sockets-and-web-servers).
 
-次の条件に当たるものは、Ractorの中で使えません。メインでは、ふだんどおり使えます。名前は`bfe79ff`での例で、全部ではありません。
+What meets one of the conditions below cannot be used inside a Ractor. In the main Ractor it works as usual. The names are examples from `bfe79ff`, not a full list.
 
-| 条件 | 例 |
+| Condition | Examples |
 |---|---|
-| gemのCのコードが、Rubyの実行環境（VM）はプログラムに1つだけという前提で書かれている | `Regexp`と正規表現リテラル、`Task::Queue`、`Mutex` |
-| Cで書かれたgemで、Ractorで使ってよいとまだ登録されていない | `Dir`、`eval`。確かめたgemは[build configで足せる](docs/build.md#cのgemをractorの中で使う) |
+| The C code of the gem assumes that a program has only one Ruby VM | `Regexp` and regular expression literals, `Task::Queue`, `Mutex` |
+| The gem is written in C and is not yet registered as safe for Ractors | `Dir`, `eval`. You can [add a gem that you have checked](docs/build.md#use-a-gem-with-c-code-inside-ractors) in the build config |
 
-使えるかどうかは、`Ractor.new { Ractor.supports?(:regexp) }.value`のように、gemの名前から`picoruby-`や`mruby-`を除いたもので調べられます（`Regexp`は`picoruby-regexp`の中にあります）。違いの一覧は[CRubyとの違い](docs/cruby.md)にあります。
+To find out whether something can be used, ask `Ractor.new { Ractor.supports?(:regexp) }.value`, with the name of the gem without its `picoruby-` or `mruby-` (`Regexp` is in `picoruby-regexp`). The full list of differences is in [Differences from CRuby](docs/cruby.md).
 
-## 入っているgem
+## The gems in this repository
 
-必要なのは1つ目だけです。「動かす」の手順のビルドには、4つ目までが入っています。自分のビルドには、使うものだけを[足します](docs/build.md#ほかのgemを足す)。
+You only need the first one. The build under [Try it](#try-it) has the first four. In your own build, [add the ones you use](docs/build.md#add-the-other-gems).
 
-| gem | 内容 |
+| Gem | What it gives you |
 |---|---|
-| `picoruby-ractor` | `Ractor`本体 |
-| `picoruby-ractor-sharing` | Ractorの間で値を安全に共有する`TVar`、`LockVar`、`LockHash`、`KeyLockHash` |
-| `picoruby-ractor-active-object` | 専用のRactorの中で動くオブジェクトを作る`ActiveObject`、`ActorHash`、`Future` |
-| `picoruby-ractor-pipeline` | 工程をつないで並列に流す`Pipeline` |
-| `picoruby-ractor-socket` | Ractorの中で使えるソケット |
+| `picoruby-ractor` | `Ractor` itself |
+| `picoruby-ractor-sharing` | `TVar`, `LockVar`, `LockHash` and `KeyLockHash`, which share values safely between Ractors |
+| `picoruby-ractor-active-object` | `ActiveObject`, `ActorHash` and `Future`, for objects that live in a Ractor of their own |
+| `picoruby-ractor-pipeline` | `Pipeline`, which connects stages that run in parallel |
+| `picoruby-ractor-socket` | Sockets that work inside Ractors |
 
-`active-object`と`pipeline`は、Koichi Sasadaさんの[ractor-sharing](https://github.com/ko1/ractor-sharing)と[ractor-pipeline](https://github.com/ko1/ractor-pipeline)を移植したものです。`sharing`は、書き方をractor-sharingに合わせて新しく書きました。
+The classes of `active-object` and `pipeline` are not written here. These two gems build in [ractor-sharing](https://github.com/ko1/ractor-sharing) and [ractor-pipeline](https://github.com/ko1/ractor-pipeline) by Koichi Sasada, without any change. The first build that uses them downloads them from GitHub. [Building](docs/build.md#the-gems-that-a-build-downloads) says which versions, and how to build without a network. `sharing` is new code with the same interface as ractor-sharing.
 
-## もっと知りたいとき
+## Learn more
 
-| 知りたいこと | 文書 |
+| You want to know | Page |
 |---|---|
-| Fiber、Task、Ractorのどれを使うか。サーバを作るときの注意 | [使い分け](docs/guide.md) |
-| CRubyのコードがそのまま動くか | [CRubyとの違い](docs/cruby.md) |
-| 自分のコードに、使えない書き方やCRubyとの違いがないか調べる | [lint](docs/lint.md) |
-| メソッドの説明を読む。型で間違いに気づく | [型と説明](docs/types.md) |
-| ビルドの設定、ほかのgemの足し方、wasm | [ビルド](docs/build.md) |
-| VMの数やメモリの設定を選ぶ | [設定で変わる作り](docs/design.md) |
-| 速さとメモリの数字 | [計測](docs/benchmarks.md) |
+| Whether to use a Fiber, a Task or a Ractor, and what to watch out for in a server | [Which one to use](docs/guide.md) |
+| Whether code for CRuby works as it is | [Differences from CRuby](docs/cruby.md) |
+| Whether your code has something that does not work, or works differently from CRuby | [Lint](docs/lint.md) |
+| What each method does, and how types can find mistakes | [Types and method descriptions](docs/types.md) |
+| The build settings, the other gems, wasm | [Building](docs/build.md) |
+| How to choose the number of VMs and the memory settings | [What the settings change](docs/design.md) |
+| The numbers for speed and memory | [Measurements](docs/benchmarks.md) |
 
-## 開発
+## Development
 
-このgemを直す人の入口は[docs/index.html](docs/index.html)です。コードの地図、1つのRactorが通る道筋、崩してはいけない約束があります。GitHubの画面ではHTMLのソースが表示されるので、リポジトリを取ってきて、ブラウザで開いてください。テストや計測の手順は[docs/development.md](docs/development.md)にあります。
+If you want to change this gem, start at [docs/index.html](docs/index.html). It has a map of the code, the path that a Ractor takes through it, and the rules that must not be broken. GitHub shows the source of an HTML file, so clone the repository and open the page in a browser. How to run the tests and the measurements is in [docs/development.md](docs/development.md).
 
-## ライセンス
+## License
 
-MITです。移植した2つのgemの著作権表示は、それぞれのディレクトリにあります。
+This repository is under the [MIT License](LICENSE).
+
+A build also contains code by others, which is not in this repository. If you add `active-object` or `pipeline`, PicoRuby is built with [ractor-sharing](https://github.com/ko1/ractor-sharing) or [ractor-pipeline](https://github.com/ko1/ractor-pipeline), both by Koichi Sasada and both under the MIT License. The build downloads each of them together with its license.
+
+The two patches, in `patches/` (for mruby) and `esp32/` (for R2P2-ESP32), quote a few lines of the files that they change. Both of those projects are under the MIT License.

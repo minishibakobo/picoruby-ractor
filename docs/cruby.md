@@ -1,63 +1,63 @@
-# CRubyのRactorとの違い
+# Differences from CRuby's Ractor
 
-> **対象**: このgemを使う人（自分のアプリでRactorを使う人）
+> **For** users of this gem (people who use Ractors in their own apps)
 
-CRubyと同じ書き方になるように作っています。どこまで同じかは、このgem、PicoRuby、CRubyのどれが変わっても変わります。ここに書くのは、少し前のこのgemとPicoRuby `bfe79ff`を、CRuby 4.1.0と比べた結果です（Linux、既定の設定）。自分のコードがこの違いに当たるかは、[lint](lint.md)で調べます。
+This gem is made so that you write the same code as for CRuby. How far that goes changes whenever this gem, PicoRuby or CRuby changes. This page is the result of comparing a slightly older version of this gem on PicoRuby `bfe79ff` with CRuby 4.1.0 (on Linux, with the default settings). To find out whether your code meets one of these differences, use the [lint](lint.md).
 
-この組み合わせでは、クラスとメソッドの顔ぶれは、`Ractor.supports?`を足したほかは同じです。
+In this combination, the classes and methods are the same as CRuby's, apart from the added `Ractor.supports?`.
 
-| 確かめたもの | 同じ結果 |
+| What we compared | Same result |
 |---|---|
-| 引数、戻り値、例外、受け渡しを1つずつ調べる小さなプログラム | 207本中173〜174本（実行のたびに結果が変わるものが1本ある） |
-| CRuby付属のRactorのテスト（`bootstraptest/test_ractor.rb`） | 216件中133件（同じ動かし方で、CRuby自身は210件） |
+| Small programs that check arguments, return values, exceptions and message passing one at a time | 173 to 174 of 207 (the result of one of them changes from run to run) |
+| The Ractor tests that come with CRuby (`bootstraptest/test_ractor.rb`) | 133 of 216 (run the same way, CRuby itself passes 210) |
 
-## 書き方は同じで、動きが違う
+## Same code, different behavior
 
-違いの多くは、次の2つの作りから来ます。
+Most differences come from two properties of the design.
 
-- **Ractorはメインと別のVMで動き、物を写して渡す。** 既定では同じ物を指し合わず、写し方のない物は渡せない
-- **クラスは、Ractorが使うときにコードを読んで写し、凍結する。** 写した後の変更は届かず、コードから見つからないメソッドは写らない
+- **A Ractor runs in another VM than the main one, and what you pass is copied.** By default, two Ractors never point to the same object, and something that cannot be copied cannot be passed
+- **When a Ractor uses a class, the class is found by reading the code, copied and frozen.** Later changes do not arrive, and methods that cannot be found from the code are not copied
 
-この版で確かめた違いです。
+These are the differences that we found in this version.
 
-| 場面 | CRuby | picoruby-ractor |
+| Situation | CRuby | picoruby-ractor |
 |---|---|---|
-| 凍結した物や`make_shareable`した物を渡す | 同じ物を共有する | 中身が同じ写しになる。`equal?`は`false`。大きな文字列と表は[共有する設定](design.md#凍結した中身の共有)もある |
-| `Range`の子クラスのオブジェクトを渡す | 子クラスのまま届く | ただの`Range`として届く |
-| `value`で受け取る | 写さずに渡る | 写しになる。`IO`と、`Ractor.shareable_proc`などで作っていない`Proc`は返せない（`Ractor::Error`）。特異メソッドは、例外も出ずに外れる |
-| Ractorの中でよそのクラスを変える | `Ractor::IsolationError` | `FrozenError` |
-| Ractorが動き始めた後で、メインがクラスを変える | 動いているRactorにも届く | 届かない |
-| 組み込みのクラスに足したメソッドを、`obj.send(name)`のように変数の名前でだけ呼ぶ | 呼べる | 見つからないことがある。コードに出てくる名前を手がかりに写すため |
-| Ractorの中で`ENV`を読む | 読める | `Ractor::IsolationError`。要る値を引数で渡す |
-| Ractorの中で`STDOUT`、`STDERR`を読む | `Ractor::IsolationError` | 読める |
-| `move: true`で渡した物を要素に持つ配列の`uniq` | 4.1.0では`NoMethodError`（3.3.6では例外にならない） | 要素が少ないと例外にならず、渡した物も要素に残る。後でその要素のメソッドを呼ぶと`Ractor::MovedError`。要素が多ければ（40個で確認）、`uniq`が`Ractor::MovedError`になる |
-| Cで書かれたメソッドに渡したブロック（`Array.new(1) { }`など）の中で、ほかのRactorを`join`か`value`で待つ | 待つ | 相手が別のVMなら待つ。同じVMなら進めないので`Ractor::Error` |
-| 自分自身に`join`する | 止まる | 例外になる |
-| Ractorの中の`require` | 読み込む | 組み込んだgemと、メインがRactorを作る前に読み込んだファイルなら何もしない（`false`）。ほかは`LoadError` |
-| `Ractor.new`のブロックの中で、その場の`return`を使う | `LocalJumpError` | 既定では同じ。Ractorごとに1つのVM（`vms: 0`）では、例外にならず、その値で終わる。どちらでも動くように`next`を使う |
-| `# frozen_string_literal: true` | 効く | 効かない（PicoRuby `bfe79ff`で確認）。文字列の定数には`.freeze`を付ける |
+| Passing an object that is frozen or went through `make_shareable` | Both share the same object | The other side gets a copy with the same contents, and `equal?` is `false`. Large strings and tables can be [shared with a setting](design.md#sharing-frozen-contents) |
+| Passing an object of a subclass of `Range` | It arrives as the subclass | It arrives as a plain `Range` |
+| Receiving with `value` | Passed without a copy | Copied. An `IO`, or a `Proc` not made with `Ractor.shareable_proc` or the like, cannot be returned (`Ractor::Error`). Singleton methods are dropped without an exception |
+| Changing a class inside a Ractor that did not create it | `Ractor::IsolationError` | `FrozenError` |
+| The main Ractor changes a class after a Ractor has started | The running Ractor sees it | The running Ractor does not see it |
+| Calling a method that you added to a built-in class only through a name in a variable, as in `obj.send(name)` | Works | It may not be found, because the names in the code decide what is copied |
+| Reading `ENV` inside a Ractor | Works | `Ractor::IsolationError`. Pass the values you need as arguments |
+| Reading `STDOUT` or `STDERR` inside a Ractor | `Ractor::IsolationError` | Works |
+| `uniq` on an array that has an element passed with `move: true` | `NoMethodError` in 4.1.0 (no exception in 3.3.6) | With few elements there is no exception, and the moved element stays in the result. Calling a method on it later raises `Ractor::MovedError`. With many elements (we checked 40), `uniq` raises `Ractor::MovedError` |
+| Waiting for another Ractor with `join` or `value` in a block given to a method written in C, such as `Array.new(1) { }` | Waits | Waits if the other one is in another VM. In the same VM it could never go on, so it raises `Ractor::Error` |
+| Calling `join` on itself | Hangs | Raises an exception |
+| `require` inside a Ractor | Loads the file | Does nothing (`false`) for gems that are built in and files that the main Ractor loaded before it created the Ractor. For others, `LoadError` |
+| `return` directly in the block of `Ractor.new` | `LocalJumpError` | The same by default. With a VM for each Ractor (`vms: 0`) there is no exception, and the Ractor ends with that value. Use `next`, which works in both |
+| `# frozen_string_literal: true` | Has an effect | Has no effect (checked with PicoRuby `bfe79ff`). Add `.freeze` to string constants |
 
-`move: true`で渡した物は、CRubyと同じように、配列やインスタンス変数に残した参照から使っても例外になります。例外のクラスは、メソッドを呼べば`Ractor::MovedError`、Cで書かれたメソッドに渡せば`TypeError`です。例外にならないのは次の場合です。
+As in CRuby, something passed with `move: true` raises an exception when you use it through a reference that is left in an array or an instance variable. Calling a method on it raises `Ractor::MovedError`, and passing it to a method written in C raises `TypeError`. These cases do not raise.
 
-- `[*list]`のように、中身を見ずに並べ直すだけの書き方。CRubyも同じで、要素に残った物を使えば例外になる
-- `rows.each { |id, name| }`のように、渡した配列をブロックの引数で分ける書き方。CRuby 4.1.0も同じで、`name`は`nil`になり、`id`は使うと例外になる
-- [速さを優先する設定](build.md#moveした後の使用を確かめる)でビルドしたとき。残した参照が、空の文字列や配列として扱われることがある
+- Code that only rearranges elements without looking at them, such as `[*list]`. CRuby is the same, and using the element that is left raises
+- Code that splits a moved array into block parameters, such as `rows.each { |id, name| }`. CRuby 4.1.0 is the same: `name` becomes `nil`, and using `id` raises
+- A build with [the setting that puts speed first](build.md#checking-for-uses-after-a-move). A reference that is left may be treated as an empty string or array
 
-## Ractorの中で使えないもの
+## What does not work inside a Ractor
 
-CRubyのRactorと同じ制限のほかに、次の条件に当たるものが使えません。例は、付属の設定（`build_config/host.rb`）でビルドしたときのものです。
+Beyond the limits of CRuby's Ractors, anything that meets one of these conditions does not work. The examples are for a build with the config in this repository (`build_config/host.rb`).
 
-| 条件 | 使うとどうなるか | 例 |
+| Condition | What happens when you use it | Examples |
 |---|---|---|
-| Cのコードが、全体で1つしかない`static`変数に、VMの物を覚えている | `Ractor::Error` | `picoruby-regexp`（`Regexp`。クラスとキャッシュを1つのVMの分だけ持つ）、`mruby-task`（`Task::Queue`と、それを使う`Mutex`） |
-| Cで書かれたgemで、Ractorで使ってよいgemの一覧に入っていない | `Ractor::Error`か`NoMethodError` | `mruby-dir`（`Dir`）、`mruby-eval`（`eval`）。`Dir`は1つ目の条件に当たらず、[足す](build.md#cのgemをractorの中で使う)と使えた。`eval`は足して試していない |
-| そのビルドのPicoRubyに入っていない | `NoMethodError`など | `Refinement`、`Rational` |
+| The C code remembers something of a VM in a `static` variable, which exists only once in the process | `Ractor::Error` | `picoruby-regexp` (`Regexp`; it keeps its class and cache for one VM only), `mruby-task` (`Task::Queue`, and `Mutex`, which uses it) |
+| The gem is written in C and is not in the list of gems that Ractors may use | `Ractor::Error` or `NoMethodError` | `mruby-dir` (`Dir`), `mruby-eval` (`eval`). `Dir` does not meet the first condition, and works once you [add it](build.md#use-a-gem-with-c-code-inside-ractors). We have not tried adding `eval` |
+| PicoRuby was built without it | `NoMethodError` and others | `Refinement`, `Rational` |
 
-- `Task`と`Thread`は、Ractorの中では作れません。`Ractor::Error`になります。代わりにRactorを作ります。
-- Rubyだけで書かれたgemは使えます。
-- メインでは、どれもふだんどおり使えます。
+- A `Task` or a `Thread` cannot be created inside a Ractor. You get a `Ractor::Error`. Create a Ractor instead.
+- Gems written only in Ruby work.
+- In the main Ractor, all of these work as usual.
 
-プログラムの中で調べるには、`Ractor.supports?`を使います。
+A program can ask with `Ractor.supports?`.
 
 ```ruby
 Ractor.new { Ractor.supports?(:regexp) }.value   # => false

@@ -7,9 +7,9 @@ module RuboCop
         exclude_from_registry
 
         ORDER = %w[info refactor convention warning error fatal].freeze
-        WORDS = { raise: '必ず例外になる', rescued: '例外になる（rescueの中）', differ: '例外は出ず、結果が変わる',
-                  stall: '同じVMのRactorを止めることがある', slow: '重い' }.freeze
-        FINE = { ok: '問題なし', unreached: '通らない' }.freeze
+        WORDS = { raise: 'always raises', rescued: 'raises, and is rescued', differ: 'raises nothing, but the result differs',
+                  stall: 'may stop the Ractors of the same VM', slow: 'costly' }.freeze
+        FINE = { ok: 'fine', unreached: 'not reached' }.freeze
 
         def on_new_investigation
           super
@@ -31,7 +31,7 @@ module RuboCop
 
         def level_of(outcome, target)
           levels = cop_config['Levels'].fetch(cop_config['Package']) do |package|
-            raise ValidationError, "Ractor/Package: #{package} は app か gem です。"
+            raise ValidationError, "Ractor/Package: use app or gem, not #{package}"
           end
           (target.levels[outcome.to_s] || levels.fetch(outcome.to_s)).to_s
         end
@@ -48,10 +48,10 @@ module RuboCop
           return if bad.empty?
 
           levels = bad.to_h { |target, outcome| [target, level_of(outcome, target)] }
-          said = outcomes.keys.group_by { |t| levels[t] ? "#{levels[t]} #{WORDS[outcomes[t]]}" : FINE[outcomes[t]] }
-                         .map { |words, list| "#{words}: #{list.map(&:name).join('、')}" }
+          said = outcomes.keys.group_by { |t| levels[t] ? "#{levels[t]}, #{WORDS[outcomes[t]]}" : FINE[outcomes[t]] }
+                         .map { |words, list| "#{words}: #{list.map(&:name).join(', ')}" }
           worst = levels.values.max_by { |level| ORDER.index(level) || 0 }
-          add_offense(range, message: "#{message}（#{said.join('／')}）", severity: worst.to_sym)
+          add_offense(range, message: "#{message} (#{said.join('; ')})", severity: worst.to_sym)
         end
       end
     end

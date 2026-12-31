@@ -1,23 +1,25 @@
-# 型と、メソッドの説明
+# Types and method descriptions
 
-> **対象**: このgemを使う人（自分のアプリでRactorを使う人）
+> **For** users of this gem (people who use Ractors in their own apps)
 
-クラスとメソッドの説明は、Rubyのソースに英語で書いてあります。引数、戻り値、例外、CRubyとの違い、短い例です。型は各gemの`sig/`にあります。CRubyで動く道具だけで使え、PicoRubyのビルドは要りません。
+The classes and methods are described in the Ruby source: arguments, return values, exceptions, differences from CRuby, and short examples. The types are in the `sig/` directory of each gem. Tools that run on CRuby are all you need; you do not have to build PicoRuby.
 
-## 説明を読む
+## Reading the descriptions
 
-このリポジトリを取ってきて、`rdoc`で`ri`の形にします。
+Clone this repository, and use `rdoc` to make the descriptions readable with `ri`.
 
 ```sh
 rdoc --ri --op ri gems/*/mrblib
 ri -d ri --no-standard-docs Ractor::Port#send
 ```
 
-RBSを読むエディタの拡張（Steepなど）なら、補完とホバーに型と説明が出ます。`Ractor`と`Ractor::Port`の型と説明は、rbsに付いてくるCRubyのものが出ます。CRubyと違う所は[CRubyとの違い](cruby.md)を見てください。
+`ActiveObject`, `ActorHash` and `Pipeline` are described in the documents of [ractor-sharing](https://github.com/ko1/ractor-sharing) and [ractor-pipeline](https://github.com/ko1/ractor-pipeline), where they come from.
 
-## 型で間違いに気づく
+An editor extension that reads RBS, such as the one for Steep, shows the types and descriptions when it completes a name or when you hover over one. For `Ractor` and `Ractor::Port` it shows those of CRuby, which come with rbs. Where this gem differs from CRuby, see [Differences from CRuby](cruby.md).
 
-アプリの`Steepfile`で、`sig/`を指します。
+## Finding mistakes with types
+
+Point to `sig/` in the `Steepfile` of your app.
 
 ```ruby
 target :app do
@@ -26,22 +28,22 @@ target :app do
 end
 ```
 
-`Ractor::Port`に、通す物の型を書いておくと、違う物を送った行と、受け取った物の使い方の間違いが分かります。
+If you write down what goes through a `Ractor::Port`, Steep reports the lines that send something else, and the wrong uses of what you receive.
 
 ```ruby
 port = Ractor::Port.new #: Ractor::Port[Integer]
-port << "two"             # エラー: Stringは送れない
-port.receive.upcase       # エラー: Integerにupcaseはない
+port << "two"             # error: a String cannot be sent
+port.receive.upcase       # error: an Integer has no upcase
 ```
 
-ほかに、`receive(timeout:)`が`nil`を返す場合の見落とし、メソッド名やキーワードの書き間違い、`Ractor::TVar`などの共有変数に入れる物の間違いが分かります。知らせが出る行と出ない行の見本は[`test/types/app.rb`](../test/types/app.rb)です。
+It also finds a `receive(timeout:)` whose `nil` you forgot, misspelled methods and keywords, and wrong values for shared variables such as `Ractor::TVar`. [`test/types/app.rb`](../test/types/app.rb) shows lines that are reported and lines that are not.
 
-rbsの版は、`Ractor::Port`の型があるものを使います（3.10以降）。CRubyに新しく入った引数は、rbsの版が追いつくまで、正しく書いても知らせが出ます。例: `timeout:`は、rbs 4.4.1では通り、4.2.0では知らせが出ます。
+Use a version of rbs that has the type of `Ractor::Port` (3.10 or later). Arguments that are new in CRuby are reported, even when you write them correctly, until rbs catches up. For example, `timeout:` passes with rbs 4.4.1 and is reported with 4.2.0.
 
-**型では分からないもの**は、次のとおりです。
+**Types cannot tell you these things.**
 
-| もの | 調べる方法 |
+| What | How to find it |
 |---|---|
-| `value`、`Ractor.receive`、`Ractor.new`の引数の型（どれも`untyped`） | 型が要る所では`Ractor::Port`を使う |
-| 送れない物、`move: true`で渡した後の使用、外側の変数の持ち込み | [lint](lint.md)と、実行したときの例外 |
-| 環境ごとに使えない物 | [lint](lint.md)と`Ractor.supports?` |
+| The types of `value`, `Ractor.receive` and the arguments of `Ractor.new` (all are `untyped`) | Use a `Ractor::Port` where the type matters |
+| Things that cannot be sent, uses after `move: true`, outer variables brought into a block | [Lint](lint.md), and the exceptions when you run it |
+| What does not work on a platform | [Lint](lint.md) and `Ractor.supports?` |

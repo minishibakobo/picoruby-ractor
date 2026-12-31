@@ -9,7 +9,7 @@ module RuboCop
           return unless program.ractor_block?(node)
 
           number = node.each_ancestor(:block).filter_map { |loop| count(loop.send_node) }.inject(:*) or return
-          report(node.send_node, "Ractorを#{number}個作る", ractor: false) do |target|
+          report(node.send_node, "This creates #{number} Ractors", ractor: false) do |target|
             :slow if number * target.ractor_kb > cop_config['MaxKilobytes']
           end
         end

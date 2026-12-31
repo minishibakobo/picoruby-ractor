@@ -1,21 +1,21 @@
-# ESP32-S3のQEMUで動かす
+# Running on the ESP32-S3 in QEMU
 
-> **対象**: このgemを使う人のうち、ESP32-S3への載せ方を試したい人
+> **For** users of this gem who want to try it on the ESP32-S3
 
-[R2P2-ESP32](https://github.com/picoruby/R2P2-ESP32)に`picoruby-ractor`を足し、ESP-IDFのQEMUで動かす手順です。Ubuntu 24.04で、下のコマンドにある版と、少し前のこのgemの組み合わせで確かめました。このコミットのgemでは動かし直していません。動きも数字もその組み合わせのものです。実機では試していません。
+These steps add `picoruby-ractor` to [R2P2-ESP32](https://github.com/picoruby/R2P2-ESP32) and run it in the QEMU of ESP-IDF. We checked them on Ubuntu 24.04 with the versions in the commands below and a slightly older version of this gem. We have not rerun them with the gem of this commit. The behavior and the numbers on this page are those of that combination. We have not tried a real board.
 
-GitHubとPyPIだけで揃います。`components.espressif.com`と`dl.espressif.com`に届かない場所でも動きます。
+GitHub and PyPI are enough. The steps also work where `components.espressif.com` and `dl.espressif.com` cannot be reached.
 
 ```sh
 R=/path/to/picoruby-ractor
 apt-get install -y libslirp0 libsdl2-2.0-0 ninja-build cmake python3-venv
 
-# ESP-IDFとQEMU
+# ESP-IDF and QEMU
 git clone -b v5.5.4 --recursive --depth 1 --shallow-submodules https://github.com/espressif/esp-idf
-export IDF_PATH=$PWD/esp-idf IDF_PYTHON_CHECK_CONSTRAINTS=no   # 制約ファイルは dl.espressif.com にある
+export IDF_PATH=$PWD/esp-idf IDF_PYTHON_CHECK_CONSTRAINTS=no   # the constraints file is on dl.espressif.com
 $IDF_PATH/install.sh esp32s3 && python3 $IDF_PATH/tools/idf_tools.py install qemu-xtensa
 . $IDF_PATH/export.sh
-pip install 'esptool>=4.9,<5'   # 制約なしだと5系が入り、eFuseを書くコマンドが通らない
+pip install 'esptool>=4.9,<5'   # without the limit you get version 5, and the command that writes the eFuses fails
 
 # R2P2-ESP32
 git clone https://github.com/picoruby/R2P2-ESP32 && cd R2P2-ESP32 && git checkout bdb575a
@@ -23,17 +23,17 @@ git submodule update --init --recursive --depth 1
 (cd components/picoruby-esp32/picoruby && git fetch --depth 1 origin bfe79ff14051f0820415361abd3821a69392cfed &&
   git checkout bfe79ff14051f0820415361abd3821a69392cfed && git submodule update --init --recursive --depth 1)
 git apply $R/esp32/R2P2-ESP32.patch
-# components.espressif.com に届くなら、次の3行は要らない
+# If you can reach components.espressif.com, you do not need the next three lines
 git clone --recursive --depth 1 -b v1.20.4 https://github.com/joltwallet/esp_littlefs components/littlefs
 echo 'dependencies: {}' > main/idf_component.yml
 export IDF_COMPONENT_MANAGER=0
 
 CC=gcc AR=ar rake native:setup
-bash scripts/qemu_boot_check.sh mruby   # 何も足していない版が、`$> `を出すまで動く
+bash scripts/qemu_boot_check.sh mruby   # runs R2P2-ESP32 with nothing added, until it prints `$> `
 
 export PICORUBY_RACTOR=$R RACTOR_TESTS=1 PICORB_TASK_STACK_SIZE=32768 HEAP_SIZE='(4*1024*1024)'
-# export RACTOR_VMS=1   # Ractorが1つのVMに相乗りする設定。出力先（-B）も変える
-rm -rf components/picoruby-esp32/picoruby/build/esp32-picoruby   # 環境変数を変えたら必ず消す
+# export RACTOR_VMS=1   # the Ractors share one VM. Change the output directory (-B) too
+rm -rf components/picoruby-esp32/picoruby/build/esp32-picoruby   # always delete this after changing an environment variable
 idf.py -B build-ractor -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfigs/qemu;sdkconfigs/spiram_quad" \
   -D SDKCONFIG=build-ractor/sdkconfig -D PICORB_VM=mruby set-target esp32s3
 idf.py -B build-ractor build
@@ -41,31 +41,31 @@ idf.py -B build-ractor build
 export R2P2_BUILD=$PWD/build-ractor
 ruby $R/test/qemu.rb $R2P2_BUILD $R/examples/01_first.rb
 
-# ここから先は、このgem自体を直す人向け
-ruby $R/test/each.rb $R/test/qemu.sh   # テスト全件。1件ごとに起動し直す
-COMPAT_LIMIT=60 ruby $R/compat/compare.rb $R/compat/probes.rb /path/to/ruby-4.1.0 $R/test/qemu.sh   # CRubyと比べる。1本60秒まで
+# From here on, for those who change this gem itself
+ruby $R/test/each.rb $R/test/qemu.sh   # all tests, with a restart for each
+COMPAT_LIMIT=60 ruby $R/compat/compare.rb $R/compat/probes.rb /path/to/ruby-4.1.0 $R/test/qemu.sh   # compares with CRuby, 60 seconds at most for each program
 ```
 
-- `test/qemu.rb`は、プログラムを`/home/app.rb`に入れて起動し、終わりの印かクラッシュを待ちます。最初の1回だけ`/bin`などを書くので遅く、2回目からは約2秒です。
-- `R2P2-ESP32.patch`が足すのは、`build_config/xtensa-esp-picoruby.rb`のgemの指定だけです。`RACTOR_TESTS`がなければ`picoruby-ractor`だけが入ります。
+- `test/qemu.rb` starts the chip with your program as `/home/app.rb`, and waits for a mark at its end or for a crash. The first run is slow because it writes `/bin` and so on; later runs take about 2 seconds.
+- `R2P2-ESP32.patch` only adds the gems to `build_config/xtensa-esp-picoruby.rb`. Without `RACTOR_TESTS`, it adds `picoruby-ractor` alone.
 
-## 載せる前に知っておくこと
+## Before you put it on a chip
 
-- **SPI、I2C、UART、GPIOなどはメインで扱い、結果だけをRactorへ送ります。** これらのgemはRactorの中で使えるよう登録されていません（PicoRuby `bfe79ff`）。
-- 重い計算は、Ractorへ移すとメインと別のコアで進みます。
-- メモリは設定で大きく変わります。32ビットのLinuxで、VMのヒープを測った値です。
+- **Handle SPI, I2C, UART, GPIO and the like in the main Ractor, and send only the results to other Ractors.** The gems for them are not registered as safe for Ractors (PicoRuby `bfe79ff`).
+- Heavy computation that you move to a Ractor runs on another core than the main Ractor.
+- How much memory you need depends a lot on the settings. We measured these values of the VM heap on 32-bit Linux.
 
-| 設定 | はじめに要る分 | 待っているRactor 1個 |
+| Setting | Needed at the start | One waiting Ractor |
 |---|---|---|
-| 既定（Ractorごとに1つのVM） | なし | 約100 KB |
-| `RACTOR_VMS=1`（1つのVMに相乗り） | 約109 KB | 約1〜1.5 KB |
+| Default (a VM for each Ractor) | nothing | about 100 KB |
+| `RACTOR_VMS=1` (all share one VM) | about 109 KB | about 1 to 1.5 KB |
 
-このほかに、VM 1つにつきスレッドのスタックを16 KB使います。
+In addition, each VM uses 16 KB for the stack of its thread.
 
-## 気をつけること
+## Things to watch out for
 
-- **メインのタスクのスタックは32 KBにします**（`PICORB_TASK_STACK_SIZE=32768`）。既定の8 KBでは、Ractorを使わない大きめのプログラムでもヒープが壊れました。
-- 環境変数で設定を変えたら、`components/picoruby-esp32/picoruby/build/esp32-picoruby`を消してからビルドし直します。
-- `partitions.csv`でアプリの区画を広げると、起動しなくなります。保存領域の場所がpicoruby-littlefsの中で固定されているためです（PicoRuby `bfe79ff`）。
-- テストのうち、`File.foreach`を使う1件は通りません。既定（Ractorごとに1つのVM）では、大きな配列を多くのRactorに写す1件も、メモリが足りずに通りません。
-- VMごとの専用ヒープ（`RACTOR_HEAP_BYTES`）、Wi-Fiを入れたビルド、PSRAMなしは試していません。
+- **Give the main task a stack of 32 KB** (`PICORB_TASK_STACK_SIZE=32768`). With the default of 8 KB, larger programs corrupted the heap even without Ractors.
+- After you change a setting with an environment variable, delete `components/picoruby-esp32/picoruby/build/esp32-picoruby` before you build again.
+- If you enlarge the app partition in `partitions.csv`, the chip no longer starts. The place of the storage area is fixed inside picoruby-littlefs (PicoRuby `bfe79ff`).
+- One test, which uses `File.foreach`, does not pass. With the default (a VM for each Ractor), another one, which copies a large array to many Ractors, runs out of memory and does not pass either.
+- We have not tried a heap for each VM (`RACTOR_HEAP_BYTES`), a build with Wi-Fi, or a chip without PSRAM.

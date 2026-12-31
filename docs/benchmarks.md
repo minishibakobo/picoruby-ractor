@@ -1,176 +1,176 @@
-# 計測
+# Measurements
 
-> **対象**: このgemを使う人（自分のアプリでRactorを使う人）
+> **For** users of this gem (people who use Ractors in their own apps)
 
-[使い分け](guide.md)の元になった数字です。結論だけ知りたいときは、そちらを読んでください。
+These are the numbers behind [Which one to use](guide.md). If you only want the conclusions, read that page.
 
-**条件**: 2026年12月29〜30日、4コアのLinux（x86_64）の仮想マシン、PicoRuby `bfe79ff`、CRuby 4.1.0（JITなし）。`picoruby-ractor`は既定の設定で、VMは4つ（サーバの計測では3つ）。機械は表によって違い、1つの表の中では同じです。3〜5回の中央値です。メモリはPSS（ほかと共有する分を割り振った、実際の使用量）です。機械やPicoRubyの版が変われば変わるので、大きさの目安として読んでください。
+**Conditions**: December 29 and 30, 2026, on Linux (x86_64) virtual machines with 4 cores, with PicoRuby `bfe79ff` and CRuby 4.1.0 (without JIT). `picoruby-ractor` has its default settings, with 4 VMs (3 for the servers). Different tables may come from different machines, but each table comes from one. The values are medians of 3 to 5 runs. Memory is PSS (what a process really uses, with its part of the shared memory). The numbers change with the machine and the version of PicoRuby, so read them as rough sizes.
 
-## CRubyと比べる
+## Compared with CRuby
 
-待っているRactorの数と、プロセス全体のメモリ（MB）。
+The memory of the whole process (MB), by the number of waiting Ractors.
 
-| Ractorの数 | CRuby | picoruby-ractor |
+| Number of Ractors | CRuby | picoruby-ractor |
 |---|---|---|
 | 0 | 13.0 | **2.7** |
 | 100 | 16.5 | **3.8** |
 | 1,000 | 53.5 | **7.9** |
 | 10,000 | 424 | **44** |
 
-かかる時間。
+The time that things take.
 
 | | CRuby | picoruby-ractor |
 |---|---|---|
-| 作って値を受け取る | 54マイクロ秒 | **35マイクロ秒** |
-| メインからRactorへ整数を送り、返してもらう | 25マイクロ秒 | 26マイクロ秒 |
-| 100 KBの文字列を送る | 49マイクロ秒 | **33マイクロ秒** |
-| Ractorを使わない計算の速さ（`fib(12)`を毎秒何回計算できるか） | **116,000** | 53,000 |
+| Create one and receive its value | 54 µs | **35 µs** |
+| Send an integer from the main Ractor to another and get it back | 25 µs | 26 µs |
+| Send a string of 100 KB | 49 µs | **33 µs** |
+| Speed of computation without Ractors (how many times `fib(12)` runs per second) | **116,000** | 53,000 |
 
-- 軽いのはどの個数でもpicoruby-ractor、計算が速いのはCRubyです。
-- 8個のRactorが計算し続けている横で、別のRactorに返事を求めると、picoruby-ractorの中央値は0.01〜0.03ミリ秒でした。遅い方の1%は、機械によって0.03ミリ秒にも約4ミリ秒にもなります。CRubyは既定の設定では60秒待っても返らず、`RUBY_MAX_CPU=9`にすると返りました。
+- picoruby-ractor uses less memory at every number of Ractors, and CRuby computes faster.
+- We asked one Ractor for an answer while 8 others kept computing. With picoruby-ractor, the median was 0.01 to 0.03 ms. The slowest 1% took 0.03 ms on one machine and about 4 ms on another. CRuby with its default settings gave no answer within 60 seconds, and did with `RUBY_MAX_CPU=9`.
 
-### Ractorどうしの往復
+### Round trips between Ractors
 
-上の表の往復は、メインとRactorの間のものです。Ractorどうしが1組か2組で休まず往復すると、1往復はCRubyの方が約9〜30倍速く、2組が全部を終えるまでの時間では約4倍の差でした。64組が同時に往復すると、差は測るたびの揺れの中に収まりました。
+The round trip in the table above is between the main Ractor and another one. When one or two pairs of Ractors send messages back and forth without a pause, a round trip is about 9 to 30 times as fast in CRuby. The time until two pairs finish everything differs by about 4 times. With 64 pairs at the same time, the difference was within the variation between runs.
 
-整数1つの往復です。この表だけは行によって機械が違うので、同じ行の中で比べてください。かっこの中は、5回の最小と最大です。
+These are round trips of one integer. In this table alone, the rows come from different machines, so compare only within a row. The lowest and highest of 5 runs are in parentheses.
 
 | | CRuby | picoruby-ractor |
 |---|---|---|
-| 1組。1往復の時間 | **0.92 µs**（0.90〜0.93） | 28.1 µs（27.3〜29.2） |
-| 2組が同時に。1往復の時間 | **3.4 µs**（2.1〜3.8） | 30.6 µs（30.4〜31.3） |
-| 64組が同時に。1往復の時間 | 182 µs（157〜187） | 143 µs（116〜185） |
-| 2組が4万往復ずつ、全部終えるまで | **320 ms**（255〜371） | 1,320 ms（1,287〜1,343） |
+| One pair, time for a round trip | **0.92 µs** (0.90–0.93) | 28.1 µs (27.3–29.2) |
+| Two pairs at the same time, time for a round trip | **3.4 µs** (2.1–3.8) | 30.6 µs (30.4–31.3) |
+| 64 pairs at the same time, time for a round trip | 182 µs (157–187) | 143 µs (116–185) |
+| Two pairs with 40,000 round trips each, until all are done | **320 ms** (255–371) | 1,320 ms (1,287–1,343) |
 
-- picoruby-ractorでは、2つのRactorが別のVMにいると、1往復ごとに相手のスレッドを起こします。4行目では、使ったCPU時間の約半分が、OSがスレッドを起こして切り替える分でした。
-- VMを1つだけにして（`vms: 1`）、同じ4行目を測ると、206 msで終わりました。ただし、計算は並びません。
+- In picoruby-ractor, two Ractors in different VMs wake each other's thread on every round trip. In the fourth row, about half of the CPU time went into the OS waking and switching threads.
+- With a single VM (`vms: 1`), the fourth row took 206 ms. But then computations do not run at the same time.
 
-## Ractorなしの書き方と比べる
+## Compared with programs without Ractors
 
-| 場面 | 1本で順に | Taskで並べる | プロセスを分ける | Ractor |
+| Use | One after another | With Tasks | With processes | With Ractors |
 |---|---|---|---|---|
-| JSONのログ4万行の集計 | 900 ms、4.6 MB | 890 ms | 370 ms、12.2 MB | **234 ms、5.8 MB** |
-| 50 ms待つ相手に40回聞き、答えを加工 | 2,794 ms | 671 ms | 376 ms、71.2 MB | **300 ms、6.6 MB** |
-| 裏で重い計算を3本。その間、10 msごとに動くはずの処理の遅れ | 390 ms | 272 ms | — | **6.5 ms** |
-| 使い捨ての文字列を60万個作る（ほかに物を150万個抱えたまま） | 251 ms、112 MB | — | — | **142 ms、103 MB** |
-| 互いに物を共有しない実行単位を200個用意する | — | できない | 335 ms、325 MB | **11 ms、6.2 MB** |
+| Summing up a JSON log of 40,000 lines | 900 ms, 4.6 MB | 890 ms | 370 ms, 12.2 MB | **234 ms, 5.8 MB** |
+| Asking something that takes 50 ms to answer 40 times, and processing the answers | 2,794 ms | 671 ms | 376 ms, 71.2 MB | **300 ms, 6.6 MB** |
+| Three heavy computations in the background: how late a job that should run every 10 ms gets | 390 ms | 272 ms | — | **6.5 ms** |
+| Creating 600,000 short-lived strings (while 1.5 million other objects stay alive) | 251 ms, 112 MB | — | — | **142 ms, 103 MB** |
+| Preparing 200 workers that share no objects | — | Not possible | 335 ms, 325 MB | **11 ms, 6.2 MB** |
 
-Taskの遅れは書き方で大きく変わります。遅れている間は`sleep`を呼ばずに続けて動かす書き方では、19 msでした。
+How late the Task version gets depends a lot on how it is written. When it kept running without calling `sleep` while it was behind, it was 19 ms late.
 
-PicoRubyのAOT（事前コンパイル、`conf.aot`）を足したとき。上とは別の機械で測りました。
+With the AOT compiler of PicoRuby (`conf.aot`) added. These come from another machine than the table above.
 
-| 場面 | 1本で順に | 1本＋AOT | Ractor | Ractor＋AOT |
+| Use | One after another | One after another + AOT | Ractors | Ractors + AOT |
 |---|---|---|---|---|
-| JSONのログ4万行の集計 | 1,054 ms | 548 ms | 287 ms | **225 ms** |
-| 50 ms待つ相手に40回聞き、答えを加工 | 2,881 ms | 2,573 ms | 235 ms | **157 ms** |
+| Summing up a JSON log of 40,000 lines | 1,054 ms | 548 ms | 287 ms | **225 ms** |
+| Asking something that takes 50 ms to answer 40 times, and processing the answers | 2,881 ms | 2,573 ms | 235 ms | **157 ms** |
 
-同じログの集計は、上の表の機械のCRubyなら1本で88 ms、Ractorで39 msです。JSONの読み取りが、PicoRubyではRuby、CRubyではCで書かれているためです。
+CRuby, on the machine of the first table, sums up the same log in 88 ms one line after another, and in 39 ms with Ractors. This is because the code that reads JSON is written in Ruby in PicoRuby, and in C in CRuby.
 
-## moveした後の使用を確かめる費用
+## The cost of checking for uses after a move
 
-`moved: :checked`（既定）、`moved: :fast`、`MRB_WORD_BOXING`を、ほかの条件を同じにして比べました。PicoRuby `bfe79ff`、4コアのLinux、64ビット、交互に15回（Webサーバは9回）の中央値です。[設定の説明](build.md#moveした後の使用を確かめる)
+We compared `moved: :checked` (the default), `moved: :fast` and `MRB_WORD_BOXING` with everything else the same: PicoRuby `bfe79ff` on 64-bit Linux with 4 cores, medians of 15 runs in turn (9 for the web server). [What the settings mean](build.md#checking-for-uses-after-a-move)
 
-| 題材 | `:fast` | `:checked` | `MRB_WORD_BOXING` |
+| Program | `:fast` | `:checked` | `MRB_WORD_BOXING` |
 |---|---|---|---|
-| JSONのログ4万行の集計、1本で | 928 ms | 895 ms | 876 ms |
-| 同、Ractor 4つ | 252 ms | 245 ms | 233 ms |
+| Summing up a JSON log of 40,000 lines, one after another | 928 ms | 895 ms | 876 ms |
+| Same, with 4 Ractors | 252 ms | 245 ms | 233 ms |
 | `JSON.generate` | 53.5 ms | 55.0 ms | 53.3 ms |
 | `JSON.parse` | 28.2 ms | 27.4 ms | 26.4 ms |
-| Hashの数え上げ | 64.6 ms | 69.6 ms | 73.7 ms |
-| 整数の配列の並べ替えと合計 | 81.3 ms | 84.2 ms | 87.9 ms |
+| Counting with a Hash | 64.6 ms | 69.6 ms | 73.7 ms |
+| Sorting and summing an array of integers | 81.3 ms | 84.2 ms | 87.9 ms |
 | Float | 38.6 ms | 39.0 ms | 40.0 ms |
-| 63ビットに収まらない整数 | 36.4 ms | 39.0 ms | 68.6 ms |
-| JSONを返すWebサーバ、毎秒の件数 | 7,915 | 7,780 | 7,885 |
-| AOT: ログの集計、1本で | 456 ms | 490 ms | 566 ms |
-| AOT: 同、Ractor 4つ | 129 ms | 138 ms | 155 ms |
+| Integers that do not fit in 63 bits | 36.4 ms | 39.0 ms | 68.6 ms |
+| A web server that returns JSON, requests per second | 7,915 | 7,780 | 7,885 |
+| AOT: summing up the log, one after another | 456 ms | 490 ms | 566 ms |
+| AOT: same, with 4 Ractors | 129 ms | 138 ms | 155 ms |
 | AOT: `JSON.generate` | 19.3 ms | 21.6 ms | 25.5 ms |
 | AOT: `JSON.parse` | 13.2 ms | 14.7 ms | 16.8 ms |
 
-| メモリ（PSS） | `:fast` | `:checked` | `MRB_WORD_BOXING` |
+| Memory (PSS) | `:fast` | `:checked` | `MRB_WORD_BOXING` |
 |---|---|---|---|
-| 起動した直後 | 4.4 MB | 4.4 MB | 4.4 MB |
-| 待っているRactorを1,000個 | 9.2 MB | 9.2 MB | 8.4 MB |
-| 整数40万個を配列に | 10.9 MB | 10.9 MB | 7.7 MB |
-| 短い文字列30万個 | 21.9 MB | 21.9 MB | 19.4 MB |
-| 4要素のHashを6万個 | 26.9 MB | 26.9 MB | 21.8 MB |
+| Right after the start | 4.4 MB | 4.4 MB | 4.4 MB |
+| 1,000 waiting Ractors | 9.2 MB | 9.2 MB | 8.4 MB |
+| 400,000 integers in an array | 10.9 MB | 10.9 MB | 7.7 MB |
+| 300,000 short strings | 21.9 MB | 21.9 MB | 19.4 MB |
+| 60,000 Hashes with 4 elements | 26.9 MB | 26.9 MB | 21.8 MB |
 
-## Fiber、Task、Ractorを比べる
+## Fiber, Task and Ractor compared
 
 | | Fiber | Task | Ractor |
 |---|---|---|---|
-| 作って終える | 0.6 µs | 4.4 µs | 36 µs |
-| 相手と1往復 | 0.14 µs | 1.5 µs | 27 µs |
-| 待っている1個のメモリ | 1.4 KB | 2.0 KB | 4.6 KB |
+| Create it and let it finish | 0.6 µs | 4.4 µs | 36 µs |
+| One round trip to another one | 0.14 µs | 1.5 µs | 27 µs |
+| Memory for one that waits | 1.4 KB | 2.0 KB | 4.6 KB |
 
-仕事1件の重さと、1本で順にするより何倍速いか（Ractor 4個）。
+How many times as fast 4 Ractors are as doing the jobs one after another, by the weight of a job.
 
-| 1件の重さ | 1件ずつ送る | 40個の束にして送る | 1件ごとに`Ractor.new` |
+| Time for one job | Sent one by one | Sent in bundles of 40 | `Ractor.new` for each job |
 |---|---|---|---|
-| 1 µs | 0.1 | 1.3〜3.3 | 0.04 |
-| 10 µs | 1.2〜2.0 | 2.2〜2.3 | 0.3〜0.4 |
-| 30 µs | 1.8〜2.6 | 2.2〜2.3 | 1.0〜1.4 |
-| 100 µs | 2.0〜2.7 | 2.3〜2.7 | 1.9〜2.4 |
+| 1 µs | 0.1 | 1.3–3.3 | 0.04 |
+| 10 µs | 1.2–2.0 | 2.2–2.3 | 0.3–0.4 |
+| 30 µs | 1.8–2.6 | 2.2–2.3 | 1.0–1.4 |
+| 100 µs | 2.0–2.7 | 2.3–2.7 | 1.9–2.4 |
 
-この表を測った機械では、計算だけを4つに分けても2.2〜2.7倍が上限でした。同じ4コアでも、約4倍になる機械もありました。
+On the machine where we measured this table, even pure computation split into four got only 2.2 to 2.7 times as fast. Other machines, also with 4 cores, reached about 4 times.
 
-## サーバ
+## Servers
 
-サーバに3コア、測る側に1コア。`RACTOR_WEB=1`のビルドを使います。
+The server had 3 cores and the client had 1. This uses the `RACTOR_WEB=1` build.
 
 ### HTTP
 
-毎秒の件数。32接続をつないだままにしたとき。
+Requests per second, with 32 connections kept open.
 
-| 1件の処理 | 全部Task | 接続ごとにRactor | 処理だけRactor（4個） | 受信、処理、返信で分ける |
+| Work for each request | All Tasks | A Ractor for each connection | Ractors for the work only (4) | Receiving, work and reply split |
 |---|---|---|---|---|
-| 軽い | 20,451 | **83,167** | 15,192 | 26,343 |
-| 100 µsの計算 | 6,476 | **20,199** | 18,451 | 8,040 |
-| JSON（約0.35 ms） | 2,594 | **7,679** | 5,439 | 2,415 |
-| 1 msの計算 | 930 | **2,504** | 1,914 | 921 |
-| 5 msの計算 | 195 | **593** | 384 | 185 |
+| Light | 20,451 | **83,167** | 15,192 | 26,343 |
+| 100 µs of computation | 6,476 | **20,199** | 18,451 | 8,040 |
+| JSON (about 0.35 ms) | 2,594 | **7,679** | 5,439 | 2,415 |
+| 1 ms of computation | 930 | **2,504** | 1,914 | 921 |
+| 5 ms of computation | 195 | **593** | 384 | 185 |
 
-工程で分けると、1件につき50〜180 µs増えます。加えて、この計測の設定（VMが3つ）では、処理を受け持つRactorが同じVMに集まり、計算が並びません。休むだけのRactorを足して散らしても、接続ごとには届きません（JSONで6,056件）。
+Splitting by step adds 50 to 180 µs to each request. In addition, with the settings of this measurement (3 VMs), the Ractors that do the work end up in the same VM, so that their computations do not run at the same time. Even when we added idle Ractors to spread them out, it did not reach one Ractor for each connection (6,056 requests with JSON).
 
-1件ごとに接続を切ると（16接続）、待ち受けもRactorに置いた形が21,148件、待ち受けだけメインに置いた形が303件、全部Taskが5,560件です。
+With a new connection for each request (16 connections), we got 21,148 requests with the listening socket in a Ractor too, 303 with only the listening socket in the main Ractor, and 5,560 with all Tasks.
 
 ### WebSocket
 
-WebSocketの接続の手続き（ハンドシェイク）と、フレームの読み書きを含みます。1通40バイト。
+This includes the opening handshake of WebSocket, and reading and writing the frames. Each message has 40 bytes.
 
-| | Task | Fiber | 接続ごとにRactor | CRubyのRactor |
+| | Task | Fiber | A Ractor for each connection | Ractors of CRuby |
 |---|---|---|---|---|
-| 休まず往復、50接続（毎秒の通数） | 63,903 | 92,157 | **232,095** | 179,567 |
-| 同、1通に1 msの計算 | 952 | 952 | **2,865** | 2,310 |
-| 500接続、1秒に1通の返事 | 2.15 ms | 1.74 ms | **0.06 ms** | 0.09 ms |
-| 同、メモリ | 8.3 MB | 7.9 MB | 10.0 MB | 64.4 MB |
+| Back and forth without a pause, 50 connections (messages per second) | 63,903 | 92,157 | **232,095** | 179,567 |
+| Same, with 1 ms of computation for each message | 952 | 952 | **2,865** | 2,310 |
+| 500 connections, one message per second each, time to answer | 2.15 ms | 1.74 ms | **0.06 ms** | 0.09 ms |
+| Same, memory | 8.3 MB | 7.9 MB | 10.0 MB | 64.4 MB |
 
-1通の計算が1 msで混み合うと、遅い方の1%はRactorで110 ms、Fiberで54 ms、CRubyのRactorで27 msです。
+When each message needs 1 ms of computation and the server is busy, the slowest 1% take 110 ms with Ractors, 54 ms with Fibers and 27 ms with the Ractors of CRuby.
 
-### チャット部屋
+### Chat rooms
 
-1人の発言を部屋の全員に配ります。毎秒、届いた件数。
+What one member says goes to everyone in the room. The numbers are messages delivered per second.
 
-| | Task | Fiber | 接続ごと＋部屋ごとにRactor | CRubyの同じ形 |
+| | Task | Fiber | A Ractor for each connection and each room | The same shape in CRuby |
 |---|---|---|---|---|
-| 50人の部屋1つ | 278,830 | 298,092 | 252,625 | **302,930** |
-| 10人の部屋20個 | 156,515 | 248,377 | 459,497 | **516,688** |
-| 同、1発言に100 µsの計算 | 55,900 | 63,850 | **178,432** | 145,572 |
-| 部屋20個のメモリ | 6.2 MB | 6.1 MB | 8.9 MB | 559 MB |
+| One room of 50 people | 278,830 | 298,092 | 252,625 | **302,930** |
+| 20 rooms of 10 people | 156,515 | 248,377 | 459,497 | **516,688** |
+| Same, with 100 µs of computation for each message | 55,900 | 63,850 | **178,432** | 145,572 |
+| Memory with 20 rooms | 6.2 MB | 6.1 MB | 8.9 MB | 559 MB |
 
-途中の出入りと、読むのが遅い人の扱いは測っていません。
+We did not measure members who come and go, or members who read slowly.
 
-## 大きな表を渡す
+## Passing a large table
 
-2万行の表（1行はHash）を、凍結して渡したとき。共有するには[設定](design.md#凍結した中身の共有)が要ります。
+A frozen table of 20,000 rows (each row is a Hash). Sharing it needs [a setting](design.md#sharing-frozen-contents).
 
-| | 写す（既定） | 共有する | CRuby |
+| | Copied (default) | Shared | CRuby |
 |---|---|---|---|
-| 1回渡す | 53 ms | 0.03 ms | 0.03 ms |
-| 8個のRactorに持たせて増えるメモリ | 73 MB | 0.05 MB | 0.2 MB |
+| Pass it once | 53 ms | 0.03 ms | 0.03 ms |
+| Extra memory when 8 Ractors hold it | 73 MB | 0.05 MB | 0.2 MB |
 
-## 長く動かす
+## Running for a long time
 
-- 200個のRactorを待たせたまま、20分で335万個を作っては終わらせました。答えの誤りは0、メモリは6.2 → 6.3 MBでした。
-- Webサーバは9分で2,146万件に答え、失敗は0、メモリは7.3 → 7.4 MBでした。
+- With 200 Ractors waiting, we created and finished 3.35 million more in 20 minutes. There were no wrong answers, and memory went from 6.2 to 6.3 MB.
+- The web server answered 21.46 million requests in 9 minutes. None failed, and memory went from 7.3 to 7.4 MB.
 
-何時間もの運転は試していません。
+We have not run it for many hours.

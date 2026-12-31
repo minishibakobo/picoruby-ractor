@@ -1,120 +1,128 @@
-# 開発の手順
+# Working on this gem
 
-> **対象**: このgem自体を直す人
+> **For** people who change this gem itself
 
-テスト、計測、移植の手順です。コードの地図と、崩してはいけない約束は[index.html](index.html)にあります（ブラウザで開きます）。このコミットのものです。
+How to test, measure and port the gem. The map of the code and the rules that must not be broken are in [index.html](index.html) (open it in a browser). This page describes the commit that it is in.
 
-## 用意
+## Before you start
 
-[README](../README.md#動かす)のとおり、PicoRubyを隣（`../picoruby`）に置きます。別の場所なら、環境変数`PICORUBY`で指します。CRubyと比べるときは、CRuby 4.1の`ruby`を`CRUBY`で指します。
+Put PicoRuby next to this repository (`../picoruby`), as in the [README](../README.md#try-it). If it is somewhere else, set the environment variable `PICORUBY`. To compare with CRuby, set `CRUBY` to a `ruby` of CRuby 4.1.
 
-`rake`で、できることの一覧が出ます。目的で3つに分けています。
+`rake` lists what you can run. The tasks are in three groups, by purpose.
 
-| 名前 | 目的 |
+| Name | Purpose |
 |---|---|
-| `quality:*` | 正しく動くか |
-| `speed:*` | 速さとメモリ。ほかの仕事を止めて測る |
-| `load:*` | 長く動かして、止まったり増え続けたりしないか |
+| `quality:*` | Does it work correctly? |
+| `speed:*` | Speed and memory. Stop other work while you measure |
+| `load:*` | Does it hang or keep growing when it runs for a long time? |
 
-ビルドの出力先（`RACTOR_TARGET`）は、設定ごとに分けます。`Rakefile`の`BUILDS`が、設定と名前の対応です。
+Each setting has its own output directory (`RACTOR_TARGET`). `BUILDS` in the `Rakefile` says which name has which settings.
 
-## 直したら回すもの
+## What to run after a change
 
-ふだんは`rake quality:test`だけで足ります。変わった所だけをビルドし直します。
+Most of the time, `rake quality:test` is enough. It builds only what changed.
 
-| 直した所 | 足すもの |
+| What you changed | Run this too |
 |---|---|
-| `src/guest.c`、ソケット、Webサーバ | `quality:settings`、`quality:tsan` |
-| `mrbgem.rake`の`safe_gems` | `quality:lint` |
-| Cのコード全般 | `quality:asan` |
-| `src/region.c`、`patches/mruby-shared-contents.patch` | `quality:share`（[パッチを当てた](design.md)PicoRubyを`PICORUBY`に渡す） |
-| `src/message.c`、`src/code.c`。Cの中で新しく作った物を持ったまま、ほかの物を作る所 | `quality:asan`、`quality:gc_stress` |
-| wasmに関わる所 | `quality:wasm` |
-| 環境で結果が変わる振る舞い | `quality:lint` |
-| CRubyとの違い | `quality:compat` |
-| `examples/picobrick-ractor` | `quality:settings`（その中の`web`） |
-| 公開するメソッド、`sig/`、文書のコード例 | `quality:types`（rbs、rdoc、steepのgemが要る） |
+| `src/guest.c`, sockets, the web server | `quality:settings`, `quality:tsan` |
+| `safe_gems` in `mrbgem.rake` | `quality:lint` |
+| Any C code | `quality:asan` |
+| `src/region.c`, `patches/mruby-shared-contents.patch` | `quality:share` (with `PICORUBY` set to a [patched](design.md#sharing-frozen-contents) PicoRuby) |
+| `src/message.c`, `src/code.c`, and any C code that makes an object while it holds another new one | `quality:asan`, `quality:gc_stress` |
+| Anything that concerns wasm | `quality:wasm` |
+| Behavior that differs between platforms | `quality:lint` |
+| Differences from CRuby | `quality:compat` |
+| `examples/picobrick-ractor`, `upstream/` | `quality:settings` (its `web` build) |
+| Public methods, `sig/`, code examples in the documents | `quality:types` (needs the gems rbs, rdoc and steep) |
 
-テストの最後には、成功した数と、飛ばした数と理由が出ます。
+The tests end with the number that passed, and the number that were skipped, with the reasons.
 
 ```
-101 tests: 98 passed, 3 skipped, 0 failed
+102 tests: 99 passed, 3 skipped, 0 failed
 ```
 
-その環境で動かせないテストは、`skip "理由"`と書いて飛ばします。何も確かめずに終わったテストは、失敗になります。ソケットとWebサーバのテストは、それが入ったビルド（`web`と`tsan`）だけで動きます。入っていないビルドでは、そのことが1行出ます。
+A test that cannot run on a platform skips itself with `skip "reason"`. A test that ends without checking anything counts as failed. The tests for sockets and the web server run only in the builds that have them (`web` and `tsan`). Other builds print one line that says so.
 
-`quality:tsan`では、`src/guest.c`の`host_signal`への指摘だけが残ります。計算中のVMに譲るよう頼む印で、mruby-taskのタイマーと同じ書き方です。
+With `quality:tsan`, only the reports about `host_signal` in `src/guest.c` are left. It is a flag that asks a computing VM to let others run, and it is written the same way as the timer of mruby-task.
 
-GCから守り忘れた物を見つけるのは`quality:gc_stress`です。割り当てのたびに全部のGCを走らせます。ヒープを小さくした`quality:settings`の`bits32`でも、GCがたまたま走る場所にある守り忘れなら短い時間で見つかりますが、メモリを伸ばす瞬間だけに壊れるものは見逃します。`bits32`が見るのは、メモリが足りなくなったときの動きです。
+`quality:gc_stress` finds objects that are not protected from the GC. It runs a full GC at every allocation. The `bits32` build of `quality:settings`, with its small heap, finds them faster if the GC happens to run in the right place, but it misses those that break only while memory grows. What `bits32` is for is the behavior when memory runs out.
 
-`quality:compat`は、207本の小さなプログラムをCRubyとこのgemで動かし、違う結果を1本ずつ出します。自分のアプリを調べる道具ではありません。それは[lint](lint.md)です。
+`quality:compat` runs 207 small programs on CRuby and on this gem, and prints each one whose result differs. It is not a tool to check your own app. That is the [lint](lint.md).
 
-CRuby付属のRactorのテストは、CRubyのソースの`bootstraptest/test_ractor.rb`を渡して動かします。
+To run the Ractor tests that come with CRuby, pass `bootstraptest/test_ractor.rb` from the CRuby source.
 
 ```sh
 ruby compat/bootstraptest.rb /path/to/test_ractor.rb /path/to/ruby ../picoruby/build/ractor/bin/picoruby result.json
 ```
 
-## 数字を測り直す
+## Measuring again
 
-[計測](benchmarks.md)の節と、測るタスクです。CRubyと比べるものは`CRUBY`を指します。
+These are the tasks for the sections of [Measurements](benchmarks.md). Those that compare with CRuby need `CRUBY`.
 
-| 節 | タスク |
+| Section | Task |
 |---|---|
-| CRubyと比べる | `speed:compare` |
-| Ractorなしの書き方と比べる | `speed:worth` |
-| Fiber、Task、Ractorを比べる | `speed:which`。1件の重さの表は`bench/worth/when.rb` |
-| サーバ | `speed:http`（wrkが要る）、`speed:websocket`。[picobrick-ractor](../examples/picobrick-ractor)の表は`speed:picobrick`（wrkが要る） |
-| 大きな表を渡す | `speed:share` |
-| 長く動かす | `load:ractors`、`load:server`（wrkが要る） |
-| [ビルド](build.md#wasm)のwasmの表 | `speed:wasm` |
+| Compared with CRuby | `speed:compare` |
+| Compared with programs without Ractors | `speed:worth` |
+| Fiber, Task and Ractor compared | `speed:which`. The table by the weight of a job is `bench/worth/when.rb` |
+| Servers | `speed:http` (needs wrk), `speed:websocket`. The tables of [picobrick-ractor](../examples/picobrick-ractor) are `speed:picobrick` (needs wrk) |
+| Passing a large table | `speed:share` |
+| Running for a long time | `load:ractors`, `load:server` (needs wrk) |
+| The wasm table in [Building](build.md#wasm) | `speed:wasm` |
 
-## できることの一覧とlint
+## The list of what works, and the lint
 
-ビルドすると、その設定でRactorにできることの一覧`build/名前/ractor_capabilities.json`が出来ます。lint、`Ractor.supports?`、テストが同じ一覧を使います。一覧だけなら、コンパイラなしで作れます。
+A build writes `build/NAME/ractor_capabilities.json`, a list of what Ractors can do with its settings. The lint, `Ractor.supports?` and the tests all use this list. You can make the list alone without a compiler.
 
 ```sh
 cd ../picoruby
 MRUBY_CONFIG="$PWD/../picoruby-ractor/build_config/targets/esp32.rb" rake ractor:capabilities
 ```
 
-| 項目 | 中身 | 決め方 |
+| Entry | Contents | Where it comes from |
 |---|---|---|
-| `behaviours` | 結果が環境で変わる書き方と、起きること | `capabilities/behaviours.rb`の表。1件ごとに、確かめるプログラムが付いている |
-| `raises`、`kernel_raises` | Ractorの中で必ず例外になるメソッド | gemのソースを読む（`capabilities/scan.rb`） |
-| `constants` | そのビルドにあるクラス | 同上 |
-| `features` | `Ractor.supports?`の答え | gemの名前 |
+| `behaviours` | Code whose result depends on the platform, and what happens | The table in `capabilities/behaviours.rb`. Each entry has a program that checks it |
+| `raises`, `kernel_raises` | Methods that always raise inside a Ractor | Read from the source of the gems (`capabilities/scan.rb`) |
+| `constants` | The classes in the build | Same |
+| `features` | The answers of `Ractor.supports?` | The names of the gems |
 
-振る舞いを変えたら`behaviours.rb`も直し、`sh lint/capabilities/update.sh ../picoruby /path/to/ruby-4.1`で付属の一覧を作り直します。lintに知らせを足すときは、`lint/test/cases.rb`に、知らせるべきコードと、知らせてはいけない正しいコードの両方を足します。`quality:lint`が、lintの答えを実際の動きと突き合わせます。
+When you change a behavior, change `behaviours.rb` too, and make the lists of the lint again with `sh lint/capabilities/update.sh ../picoruby /path/to/ruby-4.1`. When you add a report to the lint, add both code that it should report and correct code that it must not report to `lint/test/cases.rb`. `quality:lint` compares the answers of the lint with what really happens.
 
-## 説明と型の置き場所
+## Where descriptions and types go
 
-同じことを何か所にも書かないように、置き場所を決めてあります。食い違いは、右の列のものが見つけます。
+Each thing is written in one place only. If two places disagree, what is in the right column finds it.
 
-| 書くこと | 置き場所 | 食い違いを見つけるもの |
+| What | Where | What finds a mismatch |
 |---|---|---|
-| メソッドの使い方、引数、戻り値、例外、例 | Rubyのソースの、RDocの書き方のコメント（英語）。Cで書いたメソッドの分は`gems/picoruby-ractor/mrblib/ractor.rb`の`##`の塊 | `test/documents.rb`が例を動かす。`test/types.rb`が書き忘れを見つける |
-| 型 | `sig/`。`Ractor`自体は、CRubyの型がrbsにあるので、足した物だけ | `test/signatures.rb`が、出来たバイナリのメソッドと引数に突き合わせる |
-| `sig/`の中の説明 | 手で書かない。`ruby test/types.rb write`がソースから写す | `test/types.rb` |
-| 環境ごとの違い | `capabilities/behaviours.rb` | `quality:lint` |
-| CRubyとの違いの説明 | [CRubyとの違い](cruby.md) | `quality:compat` |
+| How to use a method, its arguments, return value, exceptions and examples | RDoc comments in the Ruby source. For methods written in C, the `##` blocks in `gems/picoruby-ractor/mrblib/ractor.rb` | `test/documents.rb` runs the examples. `test/types.rb` finds what has no description |
+| Types | `sig/`. For `Ractor` itself, only what is added, since rbs has CRuby's types | `test/signatures.rb` compares them with the methods and arguments of a built binary |
+| The descriptions in `sig/` | Not written by hand. `ruby test/types.rb write` copies them from the source | `test/types.rb` |
+| Differences between platforms | `capabilities/behaviours.rb` | `quality:lint` |
+| Descriptions of the differences from CRuby | [Differences from CRuby](cruby.md) | `quality:compat` |
 
-`active-object`と`pipeline`のソースは上流の写しなので、説明を足しません。`sig/`だけを直します。
+`active-object` and `pipeline` have no Ruby source here (see [the gems of others](#moving-to-another-version-of-the-gems-of-others)). Only their `mrbgem.rake`, `sig/` and `test/` are written here.
 
-## ほかの環境へ移す
+## Porting to another platform
 
-環境ごとに要るのは、鍵、待ち合わせ、スレッド、時計、メモリ、タイマーの関数です。宣言は`gems/picoruby-ractor/include/ractor_hal.h`、実装の例は`ports/posix/hal.c`と`ports/esp32/hal.c`にあります。相乗りするVMの数（`vms:`）の上限は、mruby-taskが扱えるVMの数（`MRB_TASK_MAX_VMS`）から、メインの1つを引いたものです。`bfe79ff`の既定では7です。RP2350などのほかのマイコンは試していません。
+A platform needs functions for locks, waiting, threads, the clock, memory and a timer. They are declared in `gems/picoruby-ractor/include/ractor_hal.h`, and `ports/posix/hal.c` and `ports/esp32/hal.c` are examples. The limit on the number of shared VMs (`vms:`) is the number of VMs that mruby-task can handle (`MRB_TASK_MAX_VMS`) minus the main one. With the defaults of `bfe79ff` that is 7. We have not tried other microcontrollers such as the RP2350.
 
-## PicoRubyの版を上げるとき
+## Moving to another version of PicoRuby
 
-動きが変わった所は、テストが見つけます。`mrb_type`の行が変わっていると、ビルドがエラーで止まるので、`object_types.rb`を合わせます。`quality:test`、`quality:settings`、`quality:lint`、`quality:compat`、`quality:wasm`を回し、文書の`bfe79ff`と、それを使って書いた例と数字を直します。`safe_gems`のgemは、Cのソースに`static`な状態が増えていないかを見ます。
+The tests find what changed. If the line with `mrb_type` is different, the build stops with an error, and `object_types.rb` has to be adapted. Run `quality:test`, `quality:settings`, `quality:lint`, `quality:compat` and `quality:wasm`, and update every `bfe79ff` in the documents, together with the examples and numbers that depend on it. For the gems in `safe_gems`, check that their C code has no new `static` state.
 
-picobrickの版を上げるときは、`examples/picobrick-ractor/mrbgem.rake`のコミットとファイルのSHA-256、`build_config/`のコミットを合わせます。合わないと、ビルドが止まります。
+For another version of picobrick, change the commit and the SHA-256 of the files in `examples/picobrick-ractor/mrbgem.rake`, and the commits in `build_config/`. If they do not match, the build stops.
 
-## 分かっている弱点
+## Moving to another version of the gems of others
 
-- 空いているVMがあっても、Ractorは最初に入ったVMから動きません。重さが偏ると、計算が並ばないことがあります。
-- 1件の計算が重く混み合うと、続けて送ってくる相手が先に進み、ほかが長く待ちます。
-- Ractorの中の`IO.select`は、2つ以上を待つとき2ミリ秒ごとに見直します。1つのRactorで多くの接続を待つ形は遅くなります。
-- メインのVMは、暇なときソケットを約4ミリ秒ごとに見ます（PicoRuby `bfe79ff`のpicoruby-socket）。
-- 待っている接続が4,000本あると、1,000本のときより毎秒の件数が2〜3割減りました（VM 3つに相乗り）。
+`upstream/upstream.rb` has the repository and the commit of each gem that `active-object` and `pipeline` build in. The build compiles the files as they are. They ask for each other with `require_relative`, so `upstream/before.rb` turns that off while they load, and `upstream/after.rb` turns it on again.
+
+1. Change the commit in `upstream/upstream.rb`, and in the table in [Building](build.md#the-gems-that-a-build-downloads).
+2. See whether the gem has new files. The list of files, in the order in which they load, is in the `mrbgem.rake` of `active-object` or `pipeline`.
+3. Update `sig/` if methods were added or changed, and run `quality:test` and `quality:types`.
+
+## Known weaknesses
+
+- A Ractor never leaves the VM that it started in, even if another VM is idle. If the heavy ones end up together, computations may not run at the same time.
+- When each request needs heavy computation and there are many, clients that keep sending get ahead, and others wait long.
+- `IO.select` inside a Ractor looks again every 2 ms when it waits for two or more. One Ractor that waits for many connections is slow.
+- The main VM looks at its sockets about every 4 ms when it is idle (the picoruby-socket of PicoRuby `bfe79ff`).
+- With 4,000 waiting connections, the number of requests per second was 20 to 30% lower than with 1,000 (three shared VMs).

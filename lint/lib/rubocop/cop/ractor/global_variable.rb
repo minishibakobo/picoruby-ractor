@@ -11,7 +11,7 @@ module RuboCop
           return if aliased?(name)
 
           range = node.loc.respond_to?(:name) && node.loc.name ? node.loc.name : node
-          report(node, "Ractorの中のグローバル変数 #{name}", range: range) do |target|
+          report(node, "The global variable #{name} inside a Ractor", range: range) do |target|
             next if target.own_global?(name)
 
             node.parent&.defined_type? ? target.outcome(:global_variable_defined) : :raise

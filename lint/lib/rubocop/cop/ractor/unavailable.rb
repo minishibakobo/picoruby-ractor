@@ -14,7 +14,7 @@ module RuboCop
 
           path = to.source.delete_prefix('::')
           name = node.method_name
-          report(node, "Ractorの中では #{path}.#{name} を使えない", range: call_range(node)) do |target|
+          report(node, "#{path}.#{name} cannot be used inside a Ractor", range: call_range(node)) do |target|
             next :raise if absent?(path, target) || target.raises?(path, name)
 
             target.outcome(:thread_inside) if path == 'Thread' && name == :new
@@ -22,7 +22,7 @@ module RuboCop
         end
 
         def on_regexp(node)
-          report(node, 'Ractorの中では正規表現を使えない') { |target| :raise if target.raises?('Regexp', :compile) || target.missing?('Regexp') }
+          report(node, 'A regular expression cannot be used inside a Ractor') { |target| :raise if target.raises?('Regexp', :compile) || target.missing?('Regexp') }
         end
 
         # One that other environments have and this build does not; on_send looks at the receivers
@@ -32,7 +32,7 @@ module RuboCop
           path = node.source.delete_prefix('::')
           return if node.parent&.defined_type?
 
-          report(node, "Ractorの中では #{path} を使えない") { |target| :raise if absent?(path, target) }
+          report(node, "#{path} cannot be used inside a Ractor") { |target| :raise if absent?(path, target) }
         end
 
         private
@@ -50,11 +50,11 @@ module RuboCop
           return if program.method_here?(name)
 
           if name == :require && node.first_argument&.str_type? && node.first_argument.value.match?(%r{\A\.{0,2}/})
-            return report(node, 'Ractorの中のrequireではファイルを読み込まない') { |target| target.outcome(:require_file_inside) }
+            return report(node, 'require does not load a file inside a Ractor') { |target| target.outcome(:require_file_inside) }
           end
-          return report(node, 'at_exitはメインのRactorだけで使える') { |target| target.outcome(:at_exit_inside) } if name == :at_exit
+          return report(node, 'at_exit can only be used in the main Ractor') { |target| target.outcome(:at_exit_inside) } if name == :at_exit
 
-          report(node, "Ractorの中では #{name} を使えない", range: node.loc.selector || node) { |target| :raise if target.kernel_raises?(name) }
+          report(node, "#{name} cannot be used inside a Ractor", range: node.loc.selector || node) { |target| :raise if target.kernel_raises?(name) }
         end
       end
     end

@@ -15,7 +15,7 @@ module RuboCop
         def on_send(node)
           return unless [node.receiver, node.first_argument].compact.any? { |n| frozen_argument?(n) }
 
-          report(node, "Ractorへ渡した凍結オブジェクトの同一性（#{node.method_name}）") { |target| target.outcome(:frozen_identity_inside) }
+          report(node, "#{node.method_name} on a frozen object that was passed to a Ractor") { |target| target.outcome(:frozen_identity_inside) }
         end
 
         private

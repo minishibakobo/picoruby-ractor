@@ -33,7 +33,7 @@ module RuboCop
           return unless kind
 
           id = kind == :hash ? :send_hash_with_block : :"#{move ? 'move' : 'send'}_#{kind}"
-          report(node, "#{word}は#{move ? '引っ越せない' : '写して渡せない'}", ractor: false) { |target| target.outcome(id) }
+          report(node, "#{word} cannot be #{move ? 'moved' : 'copied'} to another Ractor", ractor: false) { |target| target.outcome(id) }
         end
 
         def on_value(node)
@@ -46,7 +46,7 @@ module RuboCop
           kind, word = kind_of(last) if last
           return unless %i[io proc].include?(kind)
 
-          report(node, "#{word}はvalueで受け取れない", ractor: false) { |target| target.outcome(:"value_#{kind}") }
+          report(node, "#{word} cannot be received with value", ractor: false) { |target| target.outcome(:"value_#{kind}") }
         end
 
         # `def thing.name`: the copy comes without it
@@ -55,33 +55,33 @@ module RuboCop
         end
 
         def on_singleton(node, _block, last)
-          report(node, "#{last.source} の特異メソッドはvalueで受け取ると外れる", ractor: false) { |target| target.outcome(:value_singleton) }
+          report(node, "#{last.source} loses its singleton methods when it is received with value", ractor: false) { |target| target.outcome(:value_singleton) }
         end
 
         # Ractor.new(&thing.method(:name))
         def on_method_as_block(argument)
           return unless argument&.block_pass_type? && method_object?(argument.children.first)
 
-          report(argument, 'Methodは、Ractorのブロックにできない', ractor: false) { |target| target.outcome(:method_as_block) }
+          report(argument, 'A Method cannot be the block of a Ractor', ractor: false) { |target| target.outcome(:method_as_block) }
         end
 
         def method_object?(node) = node&.send_type? && node.method?(:method) && node.receiver && node.arguments.one?
 
         def kind_of(node)
           value = program.value_of(node) or return
-          return [:method, 'Method'] if method_object?(value) && value.first_argument.sym_type?
+          return [:method, 'A Method'] if method_object?(value) && value.first_argument.sym_type?
           return [:io, value.source] if value.gvar_type? && %i[$stdin $stdout $stderr].include?(value.children.first)
 
           if value.any_block_type?
             call = value.send_node
-            return [:proc, 'Proc'] if call.receiver.nil? && %i[proc lambda].include?(call.method_name)
-            return [:proc, 'Proc'] if call.lambda_literal?
+            return [:proc, 'A Proc'] if call.receiver.nil? && %i[proc lambda].include?(call.method_name)
+            return [:proc, 'A Proc'] if call.lambda_literal?
 
-            [:hash, 'ブロックつきのHash'] if call.method?(:new) && call.receiver&.source == 'Hash'
+            [:hash, 'A Hash with a block'] if call.method?(:new) && call.receiver&.source == 'Hash'
           elsif value.send_type? && value.receiver&.const_type? && %i[new open].include?(value.method_name)
             name = value.receiver.source.delete_prefix('::')
             kind = KINDS.keys.find { |k| KINDS[k].include?(name) }
-            [kind, name] if kind && !program.defines?(name)
+            [kind, "#{name == 'IO' ? 'An' : 'A'} #{name}"] if kind && !program.defines?(name)
           end
         end
       end

@@ -19,9 +19,9 @@ module RuboCop
           name = node.short_name.to_s
           if program.defines?(name)
             write = only_write(node) or return
-            report(node, "Ractorの中で読む定数 #{name} の値は共有できない") { |target| :raise if shareable?(write.expression, target) == false }
+            report(node, "The constant #{name}, read inside a Ractor, holds something that cannot be shared") { |target| :raise if shareable?(write.expression, target) == false }
           elsif node.namespace.nil? || node.namespace.cbase_type?
-            report(node, "Ractorの中で読む定数 #{name} の値は共有できない") { |target| target.outcome("constant_#{name}") }
+            report(node, "The constant #{name}, read inside a Ractor, holds something that cannot be shared") { |target| target.outcome("constant_#{name}") }
           end
         end
 

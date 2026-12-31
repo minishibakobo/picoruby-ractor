@@ -1,50 +1,50 @@
-# 設定で変わる作り
+# What the settings change
 
-> **対象**: このgemを使う人（自分のアプリでRactorを使う人）
+> **For** users of this gem (people who use Ractors in their own apps)
 
-既定のまま使うなら、読まなくて大丈夫です。VMの数やメモリの設定を選ぶときに読みます。書いてあるのは、このコミットの作りと、PicoRuby `bfe79ff`で測った値です。外から使う約束ではないので、変わることがあります。
+If you use the defaults, you do not need this page. Read it when you choose the number of VMs or the memory settings. It describes how the gem of this commit works, and values measured with PicoRuby `bfe79ff`. None of this is a promise to the outside, so it may change.
 
-## 作りは設定で変わる
+## The settings change how it works
 
-このgemは、Ractorのために、メインとは別のVM（Rubyを動かす本体）を用意します。VMの分け方と、メモリの分け方を選べます。
+For your Ractors, this gem sets up VMs (a VM is what runs the Ruby code) apart from that of the main Ractor. You can choose how the Ractors are spread over VMs, and how memory is divided.
 
-| | `vms: 0`（1つに1VM） | `vms: 1`以上（相乗り。PC、Linux、1スレッドのwasmの既定） |
+| | `vms: 0` (a VM for each Ractor) | `vms: 1` or more (Ractors share VMs; the default on PCs, Linux and single-threaded wasm) |
 |---|---|---|
-| VMの数 | Ractorごとに1つ | 決まった数。Ractorが相乗りする |
-| 待っているRactor 1個のメモリ（64ビット） | 約200 KB | 約5 KB |
-| 作って値を受け取る | 約560マイクロ秒 | 約35マイクロ秒 |
-| 同時に計算が進む数 | コアの数まで | VMの数まで |
-| どんな待ち方でもほかを止めないか | 止めない | [例外がある](#相乗りで止まる場面) |
+| Number of VMs | One for each Ractor | A fixed number, which the Ractors share |
+| Memory for one waiting Ractor (64 bits) | about 200 KB | about 5 KB |
+| Create one and receive its value | about 560 µs | about 35 µs |
+| Computations that run at the same time | As many as there are cores | As many as there are VMs |
+| Whether a wait never stops the others, however you wait | It never does | [There are exceptions](#waits-that-stop-a-shared-vm) |
 
-どちらでも書き方は同じで、PCでは同じテストが通ります。ほとんどの場合は既定のままが向きます。
+You write the same code for both, and on PCs both pass the same tests. The default is the right choice in most cases.
 
-`heap:`を付けると、VMごとに専用のヒープを持ちます。マイコン用のメモリの割り当て（estalloc）は全体で1つの鍵を取り合うので、文字列や配列をたくさん作る計算を並べるときに効きます。PCの既定の設定では差がほとんどありませんでした。
+With `heap:`, each VM has a heap of its own. The memory allocator for microcontrollers (estalloc) has one lock for everything, so this helps when several Ractors create many strings or arrays. With the default settings on a PC there was hardly any difference.
 
-同じVMのRactorどうしは、GCで止まる時間と、メモリの上限を分け合います。1つのVMの中では、待ちが終わったRactorが、計算し続けているRactorより先に動きます。
+Ractors in the same VM share the pauses of the GC and the limit on memory. Within one VM, a Ractor whose wait is over runs before one that keeps computing.
 
-## 相乗りで止まる場面
+## Waits that stop a shared VM
 
-次のように待つと、そのVMに乗っているRactorが全部止まります。待つ相手も同じVMにいると、先へ進めません。
+These waits stop every Ractor in the same VM. If the one you wait for is in that VM too, neither can go on.
 
-- Cの関数から呼ばれるブロックの中で待つ。PicoRuby `bfe79ff`では、例えば`Hash.new { }`、`Array.new(n) { }`、`sort { }`。1スレッドのwasmでは、止まる代わりに`Ractor::Error`になる。それ以外でも、同じVMのRactorを`join`か`value`で待つと`Ractor::Error`になる。`Ractor.receive`で待つ場合は、だれが送ってくるか分からないので止まったままになる
-- Cの関数の中で長く待つ。例えば、シリアル通信の読み込みや、名前からIPアドレスを引く間
+- Waiting inside a block that a C function calls. In PicoRuby `bfe79ff` these are, for example, `Hash.new { }`, `Array.new(n) { }` and `sort { }`. On single-threaded wasm you get a `Ractor::Error` instead of a stop. Elsewhere, `join` and `value` on a Ractor in the same VM also raise a `Ractor::Error`. `Ractor.receive` cannot know who will send, so it stays stopped
+- A long wait inside a C function, for example while it reads from a serial port or looks up the IP address of a name
 
-`each`、`map`、`loop`など、ふつうのブロックの中なら止まりません。ソケットは`picoruby-ractor-socket`を入れれば止まりません。
+Ordinary blocks such as those of `each`, `map` and `loop` do not stop the VM. With `picoruby-ractor-socket`, sockets do not either.
 
-## 凍結した中身の共有
+## Sharing frozen contents
 
-既定では、凍結した物も渡すたびに写します。`RACTOR_SHARE=1`でビルドすると、大きな凍結した文字列、Array、Hashの中身を1つだけ置き、全部のRactorが読みます。
+By default, frozen objects are also copied each time you pass them. If you build with `RACTOR_SHARE=1`, the contents of large frozen strings, Arrays and Hashes are kept in one place, and all Ractors read them there.
 
-| | 写す（既定） | 共有する |
+| | Copied (default) | Shared |
 |---|---|---|
-| 2万行の表を1回渡す | 53ミリ秒 | 0.03ミリ秒（最初の1回だけ約0.1秒） |
-| 8個のRactorに持たせて増えるメモリ | 73 MB | 0.05 MB |
-| 小さなやり取り、計算 | 同じ | 同じ |
+| Pass a table of 20,000 rows once | 53 ms | 0.03 ms (only the first time takes about 0.1 s) |
+| Extra memory when 8 Ractors hold it | 73 MB | 0.05 MB |
+| Small messages, computation | same | same |
 
-次の条件があります。
+There are conditions.
 
-- 64ビットだけ。mrubyの本体に差分（パッチ）を当てる
-- 1 KB未満の物、StructやRangeは、共有されずに写しになる。例外も警告も出ない
+- It works on 64 bits only, and mruby itself needs a patch
+- Anything below 1 KB, and Structs and Ranges, are copied instead of shared. There is no exception or warning
 
 ```sh
 git -C mrbgems/picoruby-mruby/lib/mruby apply "$PWD/../picoruby-ractor/patches/mruby-shared-contents.patch"

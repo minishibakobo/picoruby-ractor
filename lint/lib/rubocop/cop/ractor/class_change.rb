@@ -19,29 +19,29 @@ module RuboCop
           name = node.receiver.short_name.to_s if node.receiver&.const_type?
           return unless name && class?(name) && changes?(node, name)
 
-          say(node, "Ractorの中から #{name} を変えられない", :change_class_inside)
+          say(node, "#{name} cannot be changed inside a Ractor", :change_class_inside)
         end
 
-        def on_class(node) = say(node, 'Ractorの中でクラスを定義できない', :define_class_inside, node.identifier)
+        def on_class(node) = say(node, 'A class cannot be defined inside a Ractor', :define_class_inside, node.identifier)
         alias on_module on_class
 
-        def on_casgn(node) = say(node, "Ractorの中で定数 #{node.children[1]} に書けない", :constant_write_inside)
+        def on_casgn(node) = say(node, "The constant #{node.children[1]} cannot be written inside a Ractor", :constant_write_inside)
 
         def on_def(node)
-          say(node, 'Ractorの中でメソッドを定義できない', :define_method_inside, node.loc.name) if right_in_ractor?(node)
+          say(node, 'A method cannot be defined inside a Ractor', :define_method_inside, node.loc.name) if right_in_ractor?(node)
         end
 
         def on_cvasgn(node)
-          say(node, "Ractorの中からクラス変数 #{node.children.first} に書けない", :class_variable_write_inside) unless maybe?(node)
+          say(node, "The class variable #{node.children.first} cannot be written inside a Ractor", :class_variable_write_inside) unless maybe?(node)
         end
 
         def on_ivasgn(node)
           if right_in_ractor?(node)
-            return say(node, "Ractorのブロックで #{node.children.first} に書けない", :ractor_ivar_write)
+            return say(node, "#{node.children.first} cannot be written in the block of a Ractor", :ractor_ivar_write)
           end
           return if maybe?(node) || !of_class?(node)
 
-          say(node, "Ractorの中からクラスのインスタンス変数 #{node.children.first} に書けない", :class_ivar_write_inside)
+          say(node, "The instance variable #{node.children.first} of a class cannot be written inside a Ractor", :class_ivar_write_inside)
         end
 
         private

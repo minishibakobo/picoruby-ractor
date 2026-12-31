@@ -6,68 +6,57 @@ class SharingTest < Picotest::Test
     e
   end
 
-  # ---- the usual ways to use them ----
+  # ---- each of them as a constant that all Ractors use ----
 
-  STOCK = Ractor::TVar.new(10)
-  SOLD = Ractor::TVar.new(0)
+  SEATS = Ractor::TVar.new(7)
+  WAITING = Ractor::TVar.new(0)
 
-  def test_example_tvar
-    4.times.map {
-      Ractor.new {
-        5.times {
-          Ractor.atomically {
-            if STOCK.value > 0
-              STOCK.value -= 1
-              SOLD.value += 1
-            end
-          }
-        }
-      }
-    }.each(&:join)
-    assert_equal [0, 10], Ractor.atomically { [STOCK.value, SOLD.value] }
+  def test_two_tvars_change_together
+    12.times.map do
+      Ractor.new { Ractor.atomically { (SEATS.value > 0) ? SEATS.value -= 1 : WAITING.value += 1 } }
+    end.each(&:join)
+    assert_equal [0, 5], [SEATS.value, WAITING.value]
   end
 
-  LEADER = Ractor::LockVar.new(nil)
+  HIGHEST = Ractor::LockVar.new(0)
 
-  def test_example_lockvar
-    rs = %w[a b c d].map { |name|
-      Ractor.new(name) { |me|
-        won = false
-        LEADER.update { |cur| cur || (won = true; me) }
-        won
-      }
-    }
-    assert_equal 1, rs.map(&:value).count(true)
+  def test_the_block_of_a_lockvar_runs_once
+    runs = [3, 9, 1, 7].map do |score|
+      Ractor.new(score) do |mine|
+        ran = 0
+        HIGHEST.update { |best| ran += 1; [best, mine].max }
+        ran
+      end
+    end
+    assert_equal [1, 1, 1, 1], runs.map(&:value)
+    assert_equal 9, HIGHEST.value
   end
 
-  ACCOUNTS = Ractor::LockHash.new(alice: 100, bob: 0)
+  SHELF = Ractor::LockHash.new(full: 6, empty: 0)
 
-  def test_example_lockhash
-    10.times.map {
-      Ractor.new {
-        ACCOUNTS.synchronize { |h|
-          h[:alice] -= 10
-          h[:bob] += 10
-        }
-      }
-    }.each(&:join)
-    assert_equal({ alice: 0, bob: 100 }, ACCOUNTS.to_h)
+  def test_the_keys_of_a_lockhash_change_together
+    movers = 6.times.map { Ractor.new { SHELF.synchronize { |shelf| shelf[:empty] += 1; shelf[:full] -= 1 } } }
+    totals = 20.times.map { SHELF.to_h.values.sum }
+    movers.each(&:join)
+    assert_equal [6], totals.uniq
+    assert_equal({ full: 0, empty: 6 }, SHELF.to_h)
   end
 
-  CACHE = Ractor::KeyLockHash.new
+  LENGTHS = Ractor::KeyLockHash.new
 
-  def test_example_keylockhash
-    rs = 4.times.map {
-      Ractor.new {
-        renders = 0
-        20.times { |i|
-          key = "page-#{i % 5}"
-          CACHE.update(key) { |html| html || (renders += 1; "<p>#{key}</p>") }
-        }
-        renders
-      }
-    }
-    assert_equal 5, rs.sum(&:value)
+  def test_a_keylockhash_computes_each_key_once
+    words = %w[one three seven]
+    counted = 3.times.map do
+      Ractor.new(words) do |list|
+        list.count do |word|
+          new = false
+          LENGTHS.update(word) { |length| length || (new = true) && word.size }
+          new
+        end
+      end
+    end
+    assert_equal 3, counted.sum(&:value)
+    assert_equal [3, 5, 5], words.map { |word| LENGTHS[word] }
   end
 
   # ---- TVar ----

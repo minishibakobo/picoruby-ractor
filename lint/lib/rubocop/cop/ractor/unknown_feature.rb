@@ -9,7 +9,7 @@ module RuboCop
           name = program.supports(node) or return
           return if PicoRubyRactor::Target.known_features.include?(name.to_s) || targets.any? { |t| t.features.key?(name.to_s) }
 
-          add_offense(node.first_argument, message: "どの環境の一覧にも #{name} がなく、いつもfalseになる", severity: :warning)
+          add_offense(node.first_argument, message: "No list has #{name}, so this is always false", severity: :warning)
         end
       end
     end

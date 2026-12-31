@@ -14,7 +14,7 @@ require 'tmpdir'
 ROOT = File.expand_path('..', __dir__)
 Dir.chdir(ROOT)
 SIGS = Dir['gems/*/sig'].sort.freeze
-# The other two are copies of upstream, with its comments
+# The Ruby of the others is upstream's (upstream/), with its comments, or has nothing to document
 DOCUMENTED = %w[picoruby-ractor picoruby-ractor-sharing].freeze
 bad = []
 

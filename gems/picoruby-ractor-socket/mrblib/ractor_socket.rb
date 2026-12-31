@@ -17,26 +17,18 @@ unless Ractor.main?
       Ractor.__ready?(fileno, !readable, timeout) ? self : nil
     end
 
-    # As picoruby-socket's, but one descriptor waits as above and several look again every 2 ms
+    # One descriptor waits as above, and several are looked at every 2 ms
     def self.select(readers, writers = nil, errors = nil, timeout = nil)
-      return __select_now(readers, writers, errors, timeout) if timeout && timeout <= 0
+      ends = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout if timeout
+      reads, writes = readers.to_a, writers.to_a
+      one = (reads + writes)[0] if reads.size + writes.size + errors.to_a.size == 1
+      until (found = __select_probe(readers, writers, errors))
+        rest = ends - Process.clock_gettime(Process::CLOCK_MONOTONIC) if ends
+        break if rest && rest <= 0
 
-      limit = timeout && Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
-      only = (readers || []).size + (writers || []).size + (errors || []).size == 1
-      while true
-        ready = __select_probe(readers, writers, errors)
-        return ready if ready
-
-        left = limit && limit - Process.clock_gettime(Process::CLOCK_MONOTONIC)
-        return nil if left && left <= 0
-
-        if only && (readers || writers)
-          io = (readers || [])[0] || (writers || [])[0]
-          Ractor.__ready?(io.fileno, readers.nil? || readers.empty?, left)
-        else
-          sleep_ms 2
-        end
+        one ? Ractor.__ready?(one.fileno, reads.empty?, rest) : sleep_ms(2)
       end
+      found
     end
   end
 
@@ -74,19 +66,18 @@ unless Ractor.main?
   end
 
   class TCPSocket
-    alias __initialize_waiting initialize
+    class << self
+      alias __connect_waiting __connect
 
-    def initialize(host, port, local_host = nil, local_port = nil)
-      # this end's address is rarely asked for: picoruby-socket's connect does it, waiting in C
-      return __initialize_waiting(host, port, local_host, local_port) if local_host || local_port
+      # The descriptor of a new connection. This end's address is rarely asked for: then it waits in C
+      def __connect(host, port, local_host, local_port)
+        return __connect_waiting(host, port, local_host, local_port) if local_host || local_port
 
-      fd = Ractor.__connect_begin(host, port)
-      Ractor.__ready?(fd, true, nil)
-      Ractor.__connect_end(fd)
-      super(fd, "r+")
-      self.sync = true
-      @remote_host = host
-      @remote_port = port
+        fd = Ractor.__connect_begin(host, port)
+        Ractor.__ready?(fd, true, nil)
+        Ractor.__connect_end(fd)
+        fd
+      end
     end
   end
 end

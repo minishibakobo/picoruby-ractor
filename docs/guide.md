@@ -1,53 +1,53 @@
-# 使い分け: Fiber、Task、Ractor
+# Which one to use: Fiber, Task or Ractor
 
-> **対象**: このgemを使う人（自分のアプリでRactorを使う人）
+> **For** users of this gem (people who use Ractors in their own apps)
 
-PicoRubyで仕事を並べる3つの方法を、このgemで測って比べた結果です。TaskやVMの作りは版で変わり、境目も動きます。版と条件は[計測](benchmarks.md)、書き方の見本は[examples/](../examples)にあります。
+PicoRuby has three ways to do several things side by side. On this page we measured them with this gem and compared them. How Tasks and VMs work changes between versions, and the lines between the three move with it. The versions and conditions are in [Measurements](benchmarks.md), and there is sample code in [examples/](../examples).
 
-## 用途ごとの結果
+## Results by use
 
-どれも、同じ形の小さな見本を4コアのLinuxで動かしたものです。太字がいちばん良い値です。
+In each row, small programs of the same shape ran on Linux with 4 cores. The best value is in bold.
 
-| 用途 | 1本で順に、またはFiber | Task | Ractor |
+| Use | One after another, or Fiber | Task | Ractor |
 |---|---|---|---|
-| JSONのログ4万行の集計 | 900 ms | 890 ms | **234 ms** |
-| 50 ms待つ相手に40回聞き、答えを重く加工 | 2,794 ms | 671 ms | **300 ms** |
-| 同、加工が軽い | 約2,200 ms | 87 ms | **67 ms** |
-| 裏で重い計算を3本。その間、10 msごとの処理の遅れ | 390 ms | 272 ms | **6.5 ms** |
-| JSONを返すWebサーバ、毎秒の件数 | — | 2,594 | **7,679** |
-| WebSocketの500接続、1通の返事 | 1.74 ms | 2.15 ms | **0.06 ms** |
-| 10人のチャット部屋20個、毎秒届いた件数 | 248,377 | 156,515 | **459,497** |
-| 50人のチャット部屋1個、同 | **298,092** | 278,830 | 252,625 |
+| Summing up a JSON log of 40,000 lines | 900 ms | 890 ms | **234 ms** |
+| Asking something that takes 50 ms to answer 40 times, with heavy processing of the answers | 2,794 ms | 671 ms | **300 ms** |
+| Same, with light processing | about 2,200 ms | 87 ms | **67 ms** |
+| Three heavy computations in the background: how late a job that runs every 10 ms gets | 390 ms | 272 ms | **6.5 ms** |
+| A web server that returns JSON, requests per second | — | 2,594 | **7,679** |
+| 500 WebSocket connections, time to answer one message | 1.74 ms | 2.15 ms | **0.06 ms** |
+| 20 chat rooms of 10 people, messages delivered per second | 248,377 | 156,515 | **459,497** |
+| One chat room of 50 people, same | **298,092** | 278,830 | 252,625 |
 
-`Thread`という名前のクラスもありますが、中身はTaskです。計算は速くなりません。Taskと`Thread`は、Ractorの中では[作れません](cruby.md#ractorの中で使えないもの)。
+There is also a class named `Thread`, but it is a Task inside. It does not make computation faster. Tasks and `Thread`s [cannot be created](cruby.md#what-does-not-work-inside-a-ractor) inside a Ractor.
 
-## 費用と境目
+## What they cost, and where the lines are
 
 | | Fiber | Task | Ractor |
 |---|---|---|---|
-| 作って終える | 0.6 µs | 4.4 µs | 36 µs |
-| 相手と1往復 | 0.14 µs | 1.5 µs | 27 µs |
-| 待っている1個のメモリ | 1.4 KB | 2.0 KB | 4.6 KB |
+| Create it and let it finish | 0.6 µs | 4.4 µs | 36 µs |
+| One round trip to another one | 0.14 µs | 1.5 µs | 27 µs |
+| Memory for one that waits | 1.4 KB | 2.0 KB | 4.6 KB |
 
-- 動いているRactorに1件ずつ送るなら、1件が約10マイクロ秒より重いときに得をします。
-- 1件ごとに`Ractor.new`するなら、約30マイクロ秒からです（ブロックの中身が小さな計算だけの場合。[メインから作ると重くなる場合](#サーバを作るとき)があります）。
-- 渡す物は写します。小さなHashが1万件で約6ミリ秒かかります。
+- If you send items one by one to a Ractor that is already running, it pays off when an item takes more than about 10 µs.
+- If you call `Ractor.new` for each item, it pays off from about 30 µs. This holds when the block does only a small computation. It [can cost more from the main Ractor](#building-a-server).
+- What you pass is copied. For 10,000 small Hashes this takes about 6 ms.
 
-これより軽い仕事をまとめて送る見本が[examples/05_parallel_map.rb](../examples/05_parallel_map.rb)です。
+[examples/05_parallel_map.rb](../examples/05_parallel_map.rb) shows how to send lighter work in bundles.
 
-## AOT、GCとの組み合わせ
+## Together with AOT and GC
 
-- **AOT（`conf.aot`）はRactorと合わせて効きます。** JSONのログの集計は、AOTに対応した`picoruby-json`だけで約半分、Ractorも使うと約5分の1の時間になりました。
-- **AOTでコンパイルした長い計算は、途中でほかのTaskに譲りません。** 同じVMのTaskは最大で約200ミリ秒待ちました。その計算をRactorへ移すと約10ミリ秒でした。
-- **GCはVMごとです。** 物を150万個抱えたまま使い捨ての文字列を60万個作る仕事は、Ractor 1個に移すだけで251 → 142ミリ秒になりました。
+- **AOT (`conf.aot`) and Ractors add up.** Summing up the JSON log took about half the time with the AOT version of `picoruby-json` alone, and about a fifth with Ractors as well.
+- **A long computation compiled with AOT does not let other Tasks run in between.** Tasks in the same VM waited up to about 200 ms. With the computation moved to a Ractor, they waited about 10 ms.
+- **Each VM has its own GC.** A job that creates 600,000 short-lived strings while 1.5 million objects stay alive went from 251 ms to 142 ms just by moving it to one Ractor.
 
-## サーバを作るとき
+## Building a server
 
-Webサーバなら、[picobrick-ractor](../examples/picobrick-ractor)が見本です。picobrickのサーバを、アプリの書き方を変えずに、接続ごとのRactorにします。
+For a web server, [picobrick-ractor](../examples/picobrick-ractor) is an example. It gives the picobrick server one Ractor for each connection, and your app stays as it is.
 
-自分で組むときに効く、このgemの性質です。
+If you write a server yourself, these properties of the gem matter.
 
-- **メインで接続ごとに`Ractor.new`しない。** メインからは、渡すブロックが使うコードを毎回調べ直すので、毎秒約300件で頭打ちになります。Ractorの中から作ると約2万件です。
-- **受信、処理、返信を別のRactorに分けない。** 受け渡しが1件50〜180マイクロ秒増え、接続ごとに1つのRactorより速くなる重さはありませんでした（JSONで毎秒2,415件対7,679件）。
-- TaskとFiberのサーバは、暇なときの返事が最大で約4ミリ秒遅れます。メインのVMが、ソケットを約4ミリ秒ごとに見るためです。Ractorは0.1ミリ秒ほどです。
-- 1件の計算が重く混み合うと、続けて送ってくる接続が先に進み、ほかが100ミリ秒ほど待つことがあります。
+- **Do not call `Ractor.new` in the main Ractor for each connection.** The main Ractor examines the code that the block uses each time, so it does not get past about 300 connections per second. From inside a Ractor you get about 20,000.
+- **Do not split receiving, processing and replying into separate Ractors.** Handing over adds 50 to 180 µs to each request, and at no amount of work was it faster than one Ractor for each connection (with JSON, 2,415 against 7,679 requests per second).
+- When there is little to do, servers with Tasks or Fibers answer up to about 4 ms late, because the main VM looks at its sockets about every 4 ms. With Ractors it is about 0.1 ms.
+- When each request needs heavy computation and the server is busy, connections that keep sending get ahead, and others may wait about 100 ms.

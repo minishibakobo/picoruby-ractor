@@ -64,16 +64,16 @@ end
 
 # name, file, path, connections, a connection for each request?, cores
 RATES = [
-  ['短い返事、32接続', 'app.rb', '/', 32, false, '0-2'],
-  ['同、Rackのアプリ（`config.ru`）', 'config.ru', '/', 32, false, '0-2'],
-  ['JSONを作って返す、32接続', 'app.rb', '/report', 32, false, '0-2'],
-  ['短い返事、1件ごとに新しい接続、16人', 'app.rb', '/', 16, true, '0-2'],
-  ['短い返事、1接続だけ', 'app.rb', '/', 1, false, '0-2'],
-  ['JSONを作って返す、1接続だけ', 'app.rb', '/report', 1, false, '0-2'],
-  ['JSONを作って返す、32接続、サーバが1コア', 'app.rb', '/report', 32, false, '0'],
-  ['全員が1つの数を増やす（`TVar`）、32接続', 'counter.rb', '/', 32, false, '0-2'],
-  ['外側の変数に2,000件の表、1件ごとに新しい接続、16人', 'table.rb', '/', 16, true, '0-2'],
-  ['同、表を定数に', 'constant.rb', '/', 16, true, '0-2']
+  ['Short response, 32 connections', 'app.rb', '/', 32, false, '0-2'],
+  ['Same, as a Rack app (`config.ru`)', 'config.ru', '/', 32, false, '0-2'],
+  ['Response built as JSON, 32 connections', 'app.rb', '/report', 32, false, '0-2'],
+  ['Short response, a new connection for each request, 16 clients', 'app.rb', '/', 16, true, '0-2'],
+  ['Short response, a single connection', 'app.rb', '/', 1, false, '0-2'],
+  ['Response built as JSON, a single connection', 'app.rb', '/report', 1, false, '0-2'],
+  ['Response built as JSON, 32 connections, server on 1 core', 'app.rb', '/report', 32, false, '0'],
+  ['All add to one counter (`TVar`), 32 connections', 'counter.rb', '/', 32, false, '0-2'],
+  ['A table of 2,000 entries in an outer variable, a new connection for each request, 16 clients', 'table.rb', '/', 16, true, '0-2'],
+  ['Same, with the table in a constant', 'constant.rb', '/', 16, true, '0-2']
 ].freeze
 
 found = Hash.new { |h, k| h[k] = [] }
@@ -106,11 +106,11 @@ end
 shown = ->(x) { x >= 100 ? x.round.to_s.gsub(/(?<=\d)(?=(\d{3})+$)/, ',') : x.round(x >= 10 ? 1 : 2).to_s }
 cell = lambda do |key, i|
   all = found[key].map { |row| row[i] }.sort
-  "#{shown.call(all[all.size / 2])}（#{shown.call(all[0])}〜#{shown.call(all[-1])}）"
+  "#{shown.call(all[all.size / 2])} (#{shown.call(all[0])}–#{shown.call(all[-1])})"
 end
-puts '| 毎秒の件数 | picobrickだけ | gemを足す |', '|---|---|---|'
+puts '| Requests per second | picobrick alone | With this gem |', '|---|---|---|'
 RATES.each { |name, *| puts "| #{name} | #{cell.call([name, :without], 0)} | #{cell.call([name, :with], 0)} |" }
-puts '', '| 重い計算を頼む人の横で、短い返事を待つ時間（ミリ秒） | picobrickだけ | gemを足す |', '|---|---|---|'
-[2, 8].each { |n| ['中央値', '遅い1%'].each_with_index { |w, i| puts "| #{n}人、#{w} | #{cell.call([n, :without], i + 1)} | #{cell.call([n, :with], i + 1)} |" } }
-puts '', '| メモリ（PSS、MB） | picobrickだけ | gemを足す |', '|---|---|---|'
-['起動した直後', '待っている接続が500本'].each_with_index { |w, i| puts "| #{w} | #{cell.call([:memory, :without], i)} | #{cell.call([:memory, :with], i)} |" }
+puts '', '| Wait for a short response next to clients that ask for heavy computation (ms) | picobrick alone | With this gem |', '|---|---|---|'
+[2, 8].each { |n| ['median', 'slowest 1%'].each_with_index { |w, i| puts "| #{n} of them, #{w} | #{cell.call([n, :without], i + 1)} | #{cell.call([n, :with], i + 1)} |" } }
+puts '', '| Memory (PSS, MB) | picobrick alone | With this gem |', '|---|---|---|'
+['Right after the start', 'With 500 waiting connections'].each_with_index { |w, i| puts "| #{w} | #{cell.call([:memory, :without], i)} | #{cell.call([:memory, :with], i)} |" }

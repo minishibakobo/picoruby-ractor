@@ -21,7 +21,7 @@ module RuboCop
           use, behaviour = first_use(node, moved.children.first)
           return unless use
 
-          report(use, "move: true で渡した後の #{use.source} を使っている", ractor: false) { |target| target.outcome(behaviour) }
+          report(use, "#{use.source} is used after it was passed with move: true", ractor: false) { |target| target.outcome(behaviour) }
         end
 
         private

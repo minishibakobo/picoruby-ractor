@@ -1,14 +1,14 @@
 <!DOCTYPE html>
-<html lang="ja">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>picoruby-ractorの開発</title>
+<title>Working on picoruby-ractor</title>
 <style>
 :root{color-scheme:light dark;--bg:#fff;--ink:#1d1517;--sub:#66565a;--line:#ddd2d4;--soft:#f7f0f1;--ruby:#a5143a}
 @media(prefers-color-scheme:dark){:root{--bg:#171011;--ink:#f3e9eb;--sub:#bba8ac;--line:#46343a;--soft:#251a1d;--ruby:#ff8ba0}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.85 "Hiragino Sans","Noto Sans JP","Yu Gothic",sans-serif}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
 header,nav,main,footer{max-width:900px;margin:0 auto;padding:0 20px}
 header{padding-top:44px}
 h1{font-size:30px;line-height:1.35;margin:0 0 14px}
@@ -46,144 +46,145 @@ footer{padding-top:40px;padding-bottom:60px;color:var(--sub);font-size:14.5px}
 </head>
 <body>
 <header>
-<h1>picoruby-ractorの開発</h1>
-<p><b>対象</b>: このgem自体を直す人。使うだけなら、<a href="../README.md">README</a>だけで足ります。</p>
-<p>picoruby-ractorは、mruby版のPicoRubyにRactorを足すgemです。Ractorを別のVM（Rubyを動かす本体。mrubyの<code>mrb_state</code>）の中で動かし、物はVMの外に写して渡します。クラスも同じように写します。コードの多くは、この「写す」と「待つ」のためにあります。</p>
-<p>書いてあるのは、このページと同じコミットのコードと、PicoRuby <code>bfe79ff</code>のことです。どちらかが変われば変わります。</p>
+<h1>Working on picoruby-ractor</h1>
+<p><b>For</b> people who change this gem itself. If you only use it, the <a href="../README.md">README</a> is enough.</p>
+<p>picoruby-ractor is a gem that adds Ractors to the PicoRuby that runs on mruby. A Ractor runs in a VM of its own or one that it shares with other Ractors, apart from the main one. (A VM is what runs the Ruby code, an <code>mrb_state</code> of mruby.) Objects are passed as copies that are written outside of all VMs, and classes are copied in the same way. Most of the code is there for this copying, and for waiting.</p>
+<p>This page describes the code of the commit that it is in, and PicoRuby <code>bfe79ff</code>. It changes when either of them changes.</p>
 </header>
-<nav aria-label="目次"><ol>
-<li><a href="#start">手元で動かす</a></li>
-<li><a href="#shape">動いている時の形</a></li>
-<li><a href="#path">1つのRactorが通る道筋</a></li>
-<li><a href="#find">直したい所を探す</a></li>
-<li><a href="#files">ファイルの地図</a></li>
-<li><a href="#rules">崩してはいけない約束</a></li>
-<li><a href="#after">直した後</a></li>
+<nav aria-label="Contents"><ol>
+<li><a href="#start">Run it on your machine</a></li>
+<li><a href="#shape">What it looks like while it runs</a></li>
+<li><a href="#path">The path of a Ractor through the code</a></li>
+<li><a href="#find">Find the place to change</a></li>
+<li><a href="#files">Map of the files</a></li>
+<li><a href="#rules">Rules that must not be broken</a></li>
+<li><a href="#after">After a change</a></li>
 </ol></nav>
 <main>
 
-<h2 id="start">手元で動かす</h2>
-<p><a href="../README.md">README</a>の「動かす」のとおり、PicoRubyをこのリポジトリの隣に置いてビルドします。その後、このリポジトリの中で次を動かします。</p>
-<pre><code># 変わった所をビルドし、全部テストする
+<h2 id="start">Run it on your machine</h2>
+<p>Put PicoRuby next to this repository and build it, as under &ldquo;Try it&rdquo; in the <a href="../README.md#try-it">README</a>. Then run this inside this repository.</p>
+<pre><code># builds what changed, and runs all tests
 rake quality:test
 
-# ほかにできることの一覧
+# lists what else you can run
 rake</code></pre>
-<p>4コアの機械で、最初は1分ほど、Cのファイルをいくつか直した後なら10秒ほどです。ふだんはこれだけで足ります。直した所によって足すテストは、<a href="development.md">開発の手順</a>の表にあります。</p>
+<p>On a machine with 4 cores, the first run takes about a minute, and a run after changes to a few C files about 10 seconds. Most of the time this is enough. The table in <a href="development.md">Working on this gem</a> says which tests to add for which change.</p>
 
-<h2 id="shape">動いている時の形</h2>
+<h2 id="shape">What it looks like while it runs</h2>
 <figure>
 <div class="vms">
-<div class="vm main"><strong>メインのVM</strong>プログラムを始めたスレッド<span>メインのRactor</span></div>
-<div class="vm"><strong>VM 1</strong>スレッド1本<span>Ractor A</span><span>Ractor B</span></div>
-<div class="vm"><strong>VM 2</strong>スレッド1本<span>Ractor C</span></div>
+<div class="vm main"><strong>The main VM</strong>The thread that started the program<span>The main Ractor</span></div>
+<div class="vm"><strong>VM 1</strong>One thread<span>Ractor A</span><span>Ractor B</span></div>
+<div class="vm"><strong>VM 2</strong>One thread<span>Ractor C</span></div>
 </div>
-<div class="out"><strong>どのVMでもない所（<code>ractor_malloc</code>のメモリ）</strong>
+<div class="out"><strong>Outside of all VMs (memory from <code>ractor_malloc</code>)</strong>
 <ul>
-<li><b>メッセージ</b>: 値を書き出したバイト列。引数、送った物、<code>value</code></li>
-<li><b>共有オブジェクト</b>: <code>Ractor</code>、<code>Port</code>などの実体。使う所の数（参照カウント）を数える。各VMには、これを指す小さなオブジェクトだけがある</li>
-<li><b>exports</b>: ほかのRactorのために書き出したクラス、定数、メソッド</li>
+<li><b>Messages</b>: bytes that a value was written to. Arguments, what is sent, <code>value</code></li>
+<li><b>Shared objects</b>: what is behind a <code>Ractor</code>, a <code>Port</code> and so on. Each counts how many places use it (a reference count). A VM has only a small object that points to it</li>
+<li><b>exports</b>: classes, constants and methods that were written out for other Ractors</li>
 </ul></div>
-<figcaption>PCとLinuxの既定の形。VMの数は使えるコアの数で、最大7。後から作ったRactorは、Ractorがいちばん少ないVMに乗ります。</figcaption>
+<figcaption>The default on PCs and Linux. There are as many VMs as usable cores, 7 at most. A new Ractor goes to the VM that has the fewest.</figcaption>
 </figure>
-<p>同じVMに乗ったRactorは、そのVMの中のTask（mruby-taskが切り替える実行単位）です。これを相乗りと呼びます。設定を変えると、Ractorごとに1つのVMと1本のスレッドを持つ形（<code>vms: 0</code>）や、全部が1本のスレッドで順に動く形（1スレッドのwasm）にもなります。コードでは<code>RACTOR_VMS</code>と<code>RACTOR_THREADS</code>で分かれます。</p>
+<p>Ractors in the same VM are Tasks of that VM (the units that mruby-task switches between). We say that they share the VM. With other settings, each Ractor has a VM and a thread of its own (<code>vms: 0</code>), or everything takes turns on a single thread (wasm with one thread). In the code, <code>RACTOR_VMS</code> and <code>RACTOR_THREADS</code> tell these apart.</p>
 
-<h2 id="path">1つのRactorが通る道筋</h2>
-<p><code>Ractor.new(20) { |n| fib(n) }.value</code>を、既定の形で動かした時の順です。</p>
+<h2 id="path">The path of a Ractor through the code</h2>
+<p>This is what happens in <code>Ractor.new(20) { |n| fib(n) }.value</code>, in order, with the default settings.</p>
 <ol class="path">
-<li><b>作る。</b> <code>mrblib/ractor.rb</code>の<code>Ractor.new</code>が、引数を確かめて<code>__start</code>を呼びます。中身は<code>ractor.c</code>の<code>ractor_s_start</code>です。</li>
-<li><b>ブロックを書き出す。</b> <code>code.c</code>の<code>reach_irep</code>がブロックのバイトコードを読み、使っている定数、クラス、組み込みクラスに足されたメソッドを見つけて、<code>exports</code>に書き出します。使えない外側の変数があれば、ここで<code>Ractor::IsolationError</code>になります。ブロックと引数は1つのメッセージになります。</li>
-<li><b>VMを選ぶ。</b> <code>guest.c</code>の<code>ractor_guest_start</code>が、乗せるVMを決めて知らせます。VMがまだ動いていなければ、<code>vm.c</code>の<code>ractor_vm_open</code>で開きます。</li>
-<li><b>動き始める。</b> VMのスレッドは、することがある間は<code>guest.c</code>の<code>host_turn</code>を繰り返し、なければ眠ります。来たRactorは<code>arrive</code>がTaskにします。そのTaskの中で、<code>mrblib/ractor.rb</code>の<code>__guest</code>がブロックと引数を読みます。使うクラスや定数は、要る時に<code>exports</code>からこのVMへ写ります（<code>code.c</code>の<code>install</code>）。前に写した物が古くなっていれば、新しいRactorが来た時に写し直します（<code>ractor_exports_refresh</code>）。</li>
-<li><b>終わる。</b> ブロックの値をメッセージにして、<code>ractor.c</code>の<code>ractor_end</code>が置き、待っている相手を起こします。</li>
-<li><b>受け取る。</b> <code>value</code>が、終わりを待ってから、メッセージを自分のVMに読み込みます（<code>ractor_message_take</code>）。</li>
+<li><b>It is created.</b> <code>Ractor.new</code> in <code>mrblib/ractor.rb</code> checks the arguments and calls <code>__start</code>, which is <code>ractor_s_start</code> in <code>ractor.c</code>.</li>
+<li><b>The block is written out.</b> <code>reach_irep</code> in <code>code.c</code> reads the bytecode of the block, finds the constants, the classes and the methods added to built-in classes that it uses, and writes them to <code>exports</code>. An outer variable that cannot be used raises <code>Ractor::IsolationError</code> here. The block and the arguments become one message.</li>
+<li><b>A VM is chosen.</b> <code>ractor_guest_start</code> in <code>guest.c</code> decides which VM it goes to and tells that VM. If the VM is not running yet, <code>ractor_vm_open</code> in <code>vm.c</code> opens it.</li>
+<li><b>It starts to run.</b> The thread of a VM repeats <code>host_turn</code> in <code>guest.c</code> while there is something to do, and sleeps otherwise. <code>arrive</code> turns a Ractor that has come into a Task. In that Task, <code>__guest</code> in <code>mrblib/ractor.rb</code> reads the block and the arguments. Classes and constants are copied from <code>exports</code> into this VM when they are needed (<code>install</code> in <code>code.c</code>). Those that were copied before and are out of date are copied again when a new Ractor comes (<code>ractor_exports_refresh</code>).</li>
+<li><b>It ends.</b> The value of the block becomes a message. <code>ractor_end</code> in <code>ractor.c</code> stores it and wakes those who wait for it.</li>
+<li><b>The value is received.</b> <code>value</code> waits for the end, and reads the message into its own VM (<code>ractor_message_take</code>).</li>
 </ol>
-<h3>待つ時と、起こす時</h3>
-<p>同じVMにほかのRactorがいるので、Cの中でスレッドごと待つと全部止まります。そこで、待つメソッドはRubyとCの組になっています。Cは、まだ待つなら<code>Ractor::AGAIN</code>を返して戻り、<code>mrblib/ractor.rb</code>の<code>while AGAIN.equal?(...)</code>が、後で同じCの関数をもう一度呼びます。</p>
+<h3 id="waiting">Waiting, and waking others</h3>
+<p>Other Ractors live in the same VM, so if C code made the whole thread wait, all of them would stop. This is why each method that waits is a pair of Ruby and C code. When the C code has to go on waiting, it returns <code>Ractor::AGAIN</code>, and <code>while AGAIN.equal?(...)</code> in <code>mrblib/ractor.rb</code> calls the same C function again later.</p>
 <dl class="map">
-<div><dt>相乗りのRactor</dt><dd><code>guest.c</code>の<code>park</code>がTaskを止め、ほかのRactorが動く。起こされたら呼び直す</dd></div>
-<div><dt>メインのRactor</dt><dd><code>ractor.c</code>の<code>wait_or_give_way</code>。ほかに動けるTaskがあれば譲り、なければスレッドごと待つ。Ctrl+Cに応えるため、50ミリ秒ごとに起きてシグナルを見る（<code>ractor_wait_at</code>）。1スレッドのwasmでは<code>main_park</code>で止める</dd></div>
-<div><dt>譲れない所</dt><dd><code>Array.new(n) { }</code>のように、Cの関数から呼ばれたブロックの中。スレッドごと待つ。同じVMのRactorの終わりは待てないので、<code>Ractor::Error</code>にする</dd></div>
-<div><dt>起こす側</dt><dd>送ると、<code>port_post</code>が置き、<code>inbox_ring</code>と<code>ractor_host_ring</code>が相手のVMに知らせ、そのVMの<code>host_turn</code>が<code>wake_due</code>で起こす。Ractorの終わりは<code>ractor_end</code>が知らせる</dd></div>
+<div><dt>A Ractor in a shared VM</dt><dd><code>park</code> in <code>guest.c</code> stops its Task, and other Ractors run. Once it is woken, it calls again</dd></div>
+<div><dt>The main Ractor</dt><dd><code>wait_or_give_way</code> in <code>ractor.c</code>. If another Task can run, it lets it run. Otherwise the whole thread waits. To react to Ctrl+C, it wakes up every 50 ms and looks at the signals (<code>ractor_wait_at</code>). On wasm with one thread, <code>main_park</code> stops it</dd></div>
+<div><dt>Where it cannot let others run</dt><dd>Inside a block that a C function calls, such as that of <code>Array.new(n) { }</code>. The whole thread waits. It can never see the end of a Ractor in the same VM, so that raises <code>Ractor::Error</code></dd></div>
+<div><dt>The side that wakes</dt><dd>When something is sent, <code>port_post</code> stores it, <code>inbox_ring</code> and <code>ractor_host_ring</code> tell the VM of the receiver, and <code>host_turn</code> of that VM wakes the receiver with <code>wake_due</code>. <code>ractor_end</code> tells about the end of a Ractor</dd></div>
 </dl>
-<h3>コードの中の呼び名</h3>
+<h3>Names in the code</h3>
 <dl class="map">
-<div><dt>host、guest</dt><dd>相乗り用のVM1つとそのスレッド、その上で動くRactor1つ</dd></div>
-<div><dt>inbox、port、letter</dt><dd>Ractor1つに届く物の置き場、その中の口、届いたメッセージ1つ</dd></div>
-<div><dt>export、install</dt><dd>クラスなどを<code>exports</code>に書き出すこと、そこから自分のVMに入れること</dd></div>
-<div><dt>wrapper</dt><dd>共有オブジェクトを指す、各VMの中の小さなオブジェクト</dd></div>
-<div><dt>irep</dt><dd>mrubyの、コンパイル済みのコードのひとまとまり</dd></div>
-</dl>
-
-<h2 id="find">直したい所を探す</h2>
-<p><code>src/</code>と<code>mrblib/</code>は、断りがなければ<code>gems/picoruby-ractor/</code>の中です。</p>
-<dl class="map">
-<div><dt>送れない物を送る。送ると別の物になるのを直す</dt><dd><code>src/message.c</code>の<code>w_object</code>（書く）と<code>r_value</code>（読む）を必ず両方。子クラスの扱いは<code>w_class_unless</code>と<code>r_class_or</code>がArrayの手本。凍結できるかは<code>src/share.c</code>の<code>walk_value</code></dd></div>
-<div><dt>Ractorの中でクラスやメソッドが見つからない</dt><dd><code>src/code.c</code>の<code>reach_irep</code>（何を書き出すか）と<code>ractor_const_missing</code>（いつ入れるか）</dd></div>
-<div><dt>Ractorの中で使えるgemを増やす</dt><dd>多くは<a href="build.md#cのgemをractorの中で使う">使う側の設定</a>で済む。最初から使えるようにするなら<code>mrbgem.rake</code>の<code>safe_gems</code>。gemの初期化はVMごとに呼ばれるので、CがVMの物を<code>static</code>変数や大域変数に覚えていないかを先に読む。覚えている時の手本は<code>gems/picoruby-ractor-socket/</code></dd></div>
-<div><dt>動く順番や、返事の遅れを変える</dt><dd><code>src/guest.c</code>の<code>host_turn</code>と<code>next_task</code></dd></div>
-<div><dt><code>receive</code>、<code>select</code>、<code>value</code>の待ち方を変える</dt><dd><code>src/ractor.c</code>の<code>wait_letter</code>（<code>receive</code>と<code>select</code>）と<code>ractor_join</code>（<code>value</code>と<code>join</code>）。その先は「<a href="#path">待つ時と、起こす時</a>」</dd></div>
-<div><dt><code>move: true</code>の後の動きを変える</dt><dd><code>src/share.c</code>の<code>ractor_mark_moved</code>、例外を出す<code>mrblib/ractor.rb</code>の<code>MovedObject</code>、<code>object_types.rb</code></dd></div>
-<div><dt>別の環境に載せる</dt><dd><code>include/ractor_hal.h</code>に型を足し、そこにある関数を<code>ports/環境の名前/hal.c</code>に書く。コンパイルする物は<code>mrbgem.rake</code>で選ぶ</dd></div>
-<div><dt>build configの設定を足す</dt><dd><code>mrbgem.rake</code>の<code>spec.ractor</code>と、<code>capabilities/table.rb</code>の<code>Settings</code></dd></div>
-<div><dt>lintの知らせを足す、直す</dt><dd>リポジトリの一番上の<code>lint/lib/rubocop/cop/ractor/</code></dd></div>
+<div><dt>host, guest</dt><dd>One of the shared VMs with its thread, and one Ractor that runs on it</dd></div>
+<div><dt>inbox, port, letter</dt><dd>The place for what comes to one Ractor, one of the openings in it, and one message that has come</dd></div>
+<div><dt>export, install</dt><dd>Writing a class or the like to <code>exports</code>, and putting it from there into one&rsquo;s own VM</dd></div>
+<div><dt>wrapper</dt><dd>The small object in a VM that points to a shared object</dd></div>
+<div><dt>irep</dt><dd>A piece of compiled code of mruby</dd></div>
 </dl>
 
-<h2 id="files">ファイルの地図</h2>
-<h3>gems/picoruby-ractor/（Ractor本体）</h3>
+<h2 id="find">Find the place to change</h2>
+<p><code>src/</code> and <code>mrblib/</code> are those of <code>gems/picoruby-ractor/</code>, unless something else is said.</p>
 <dl class="map">
-<div><dt><a href="../gems/picoruby-ractor/mrblib/ractor.rb">mrblib/ractor.rb</a></dt><dd>利用者が呼ぶメソッドと、その説明。先に読むとよい</dd></div>
-<div><dt><a href="../gems/picoruby-ractor/src/internal.h">src/internal.h</a></dt><dd>Cのファイルどうしの約束。構造体と関数の一覧が、ファイルごとに並ぶ</dd></div>
-<div><dt><a href="../gems/picoruby-ractor/src/ractor.c">src/ractor.c</a></dt><dd><code>Ractor</code>と<code>Ractor::Port</code>。作る、送る、待つ、終わる</dd></div>
-<div><dt><a href="../gems/picoruby-ractor/src/guest.c">src/guest.c</a></dt><dd>相乗り。決まった数のVMで、RactorをTaskとして回す。<code>vms: 0</code>では使わない</dd></div>
-<div><dt><a href="../gems/picoruby-ractor/src/vm.c">src/vm.c</a></dt><dd>Ractor用のVMを開く、閉じる。どのVMにも最初からあるクラス、定数、メソッドの名前を覚える</dd></div>
-<div><dt><a href="../gems/picoruby-ractor/src/message.c">src/message.c</a></dt><dd>値を書き出す、読み込む</dd></div>
-<div><dt><a href="../gems/picoruby-ractor/src/code.c">src/code.c</a></dt><dd>ブロック、クラス、定数、メソッドを別のVMへ写す。いちばん大きい</dd></div>
-<div><dt><a href="../gems/picoruby-ractor/src/share.c">src/share.c</a></dt><dd>共有オブジェクトの参照カウント、<code>make_shareable</code>、moveした物の印</dd></div>
-<div><dt><a href="../gems/picoruby-ractor/src/region.c">src/region.c</a></dt><dd>凍結した中身を1か所に置いて全部のVMで読む（<code>share: :frozen</code>の時だけ）</dd></div>
-<div><dt><a href="../gems/picoruby-ractor/src/heap.c">src/heap.c</a></dt><dd>VMごとの専用ヒープ（<code>heap:</code>の時だけ）</dd></div>
-<div><dt><a href="../gems/picoruby-ractor/src/strmap.c">src/strmap.c</a></dt><dd>文字列をキーにした表。<code>code.c</code>と<code>vm.c</code>が使う</dd></div>
-<div><dt><a href="../gems/picoruby-ractor/include/ractor.h">include/ractor.h</a></dt><dd>ほかのgemのCから使う口。<code>sharing</code>と<code>socket</code>が使っている</dd></div>
-<div><dt>ports/<a href="../gems/picoruby-ractor/ports/posix/hal.c">posix</a>、<a href="../gems/picoruby-ractor/ports/esp32/hal.c">esp32</a></dt><dd>環境ごとの鍵、スレッド、時計、通信の待ち。wasmは<code>posix</code>を使う</dd></div>
-<div><dt>capabilities/</dt><dd>そのビルドのRactorにできることの一覧を作る。lintと<code>Ractor.supports?</code>が読む</dd></div>
-<div><dt><a href="../gems/picoruby-ractor/object_types.rb">object_types.rb</a></dt><dd>moveした物を、残った参照からも見分けるための、mrubyのヘッダの差し替え</dd></div>
-</dl>
-<h3>ほかのディレクトリ</h3>
-<dl class="map">
-<div><dt>gems/picoruby-ractor-*/</dt><dd><code>sharing</code>はCの置き場とRubyの2段。<code>socket</code>は、元のgemを変えずに外から足す形。<code>active-object</code>と<code>pipeline</code>は<a href="https://github.com/ko1">ko1</a>さんのgemの写し</dd></div>
-<div><dt>examples/</dt><dd>使い方の見本。<code>picobrick-ractor/</code>はmrbgemで、picobrickのクラスを開き直す。テストは<code>quality:settings</code>の<code>web</code>が流す</dd></div>
-<div><dt>build_config/</dt><dd><code>host.rb</code>がふだんのビルド。<code>targets/</code>は、環境変数を使わない書き方の見本と、一覧を作るだけの設定</dd></div>
-<div><dt>test/</dt><dd>テストを流す道具と、説明、型、一覧を実物に突き合わせる道具。gemのテストは各gemの<code>test/</code></dd></div>
-<div><dt>compat/、cruby/</dt><dd>CRubyと同じプログラムを動かして比べる道具と、CRubyに足す<code>Ractor.supports?</code></dd></div>
-<div><dt>bench/</dt><dd>速さとメモリの計測、長く動かす試験</dd></div>
-<div><dt>lint/</dt><dd>RuboCopのプラグイン。CRubyだけで動く</dd></div>
-<div><dt>esp32/、patches/</dt><dd>R2P2-ESP32への差分と、<code>share: :frozen</code>に要るmrubyへの差分</dd></div>
+<div><dt>Send something that cannot be sent, or that arrives as something else</dt><dd>Always both <code>w_object</code> (writes) and <code>r_value</code> (reads) in <code>src/message.c</code>. For subclasses, follow what <code>w_class_unless</code> and <code>r_class_or</code> do for Array. Whether something can be frozen is in <code>walk_value</code> in <code>src/share.c</code></dd></div>
+<div><dt>A class or a method is not found inside a Ractor</dt><dd><code>reach_irep</code> (what is written out) and <code>ractor_const_missing</code> (when it is put in) in <code>src/code.c</code></dd></div>
+<div><dt>Make one more gem work inside Ractors</dt><dd>Often <a href="build.md#use-a-gem-with-c-code-inside-ractors">a setting of the user</a> is enough. To make it work from the start, add it to <code>safe_gems</code> in <code>mrbgem.rake</code>. A gem is initialized once for each VM, so first read whether its C code remembers something of a VM in <code>static</code> or global variables. If it does, <code>gems/picoruby-ractor-socket/</code> shows a way</dd></div>
+<div><dt>Change the order in which things run, or how late an answer comes</dt><dd><code>host_turn</code> and <code>next_task</code> in <code>src/guest.c</code></dd></div>
+<div><dt>Change how <code>receive</code>, <code>select</code> or <code>value</code> waits</dt><dd><code>wait_letter</code> (<code>receive</code> and <code>select</code>) and <code>ractor_join</code> (<code>value</code> and <code>join</code>) in <code>src/ractor.c</code>. For what comes after them, see <a href="#waiting">Waiting, and waking others</a></dd></div>
+<div><dt>Change what happens after <code>move: true</code></dt><dd><code>ractor_mark_moved</code> in <code>src/share.c</code>, <code>MovedObject</code> in <code>mrblib/ractor.rb</code>, which raises the exception, and <code>object_types.rb</code></dd></div>
+<div><dt>Bring it to another platform</dt><dd>Add the types to <code>include/ractor_hal.h</code>, and write the functions that it lists in <code>ports/NAME/hal.c</code>. <code>mrbgem.rake</code> chooses what is compiled</dd></div>
+<div><dt>Add a setting for the build config</dt><dd><code>spec.ractor</code> in <code>mrbgem.rake</code>, and <code>Settings</code> in <code>capabilities/table.rb</code></dd></div>
+<div><dt>Add or change a report of the lint</dt><dd><code>lint/lib/rubocop/cop/ractor/</code> at the top of the repository</dd></div>
 </dl>
 
-<h2 id="rules">崩してはいけない約束</h2>
+<h2 id="files">Map of the files</h2>
+<h3>gems/picoruby-ractor/ (Ractor itself)</h3>
+<dl class="map">
+<div><dt><a href="../gems/picoruby-ractor/mrblib/ractor.rb">mrblib/ractor.rb</a></dt><dd>The methods that users call, with their descriptions. A good file to read first</dd></div>
+<div><dt><a href="../gems/picoruby-ractor/src/internal.h">src/internal.h</a></dt><dd>What the C files agree on. The structs and functions, file by file</dd></div>
+<div><dt><a href="../gems/picoruby-ractor/src/ractor.c">src/ractor.c</a></dt><dd><code>Ractor</code> and <code>Ractor::Port</code>: create, send, wait, end</dd></div>
+<div><dt><a href="../gems/picoruby-ractor/src/guest.c">src/guest.c</a></dt><dd>Shared VMs: runs Ractors as Tasks on a fixed number of VMs. Not used with <code>vms: 0</code></dd></div>
+<div><dt><a href="../gems/picoruby-ractor/src/vm.c">src/vm.c</a></dt><dd>Opens and closes the VMs for Ractors. Remembers the names of the classes, constants and methods that every VM has from the start</dd></div>
+<div><dt><a href="../gems/picoruby-ractor/src/message.c">src/message.c</a></dt><dd>Writes values out and reads them in</dd></div>
+<div><dt><a href="../gems/picoruby-ractor/src/code.c">src/code.c</a></dt><dd>Copies blocks, classes, constants and methods to another VM. The largest file</dd></div>
+<div><dt><a href="../gems/picoruby-ractor/src/share.c">src/share.c</a></dt><dd>Reference counts of shared objects, <code>make_shareable</code>, the mark on moved objects</dd></div>
+<div><dt><a href="../gems/picoruby-ractor/src/region.c">src/region.c</a></dt><dd>Keeps frozen contents in one place where all VMs read them (only with <code>share: :frozen</code>)</dd></div>
+<div><dt><a href="../gems/picoruby-ractor/src/heap.c">src/heap.c</a></dt><dd>A heap for each VM (only with <code>heap:</code>)</dd></div>
+<div><dt><a href="../gems/picoruby-ractor/src/strmap.c">src/strmap.c</a></dt><dd>A table with strings as keys, for <code>code.c</code> and <code>vm.c</code></dd></div>
+<div><dt><a href="../gems/picoruby-ractor/include/ractor.h">include/ractor.h</a></dt><dd>What the C code of other gems can use. <code>sharing</code> and <code>socket</code> do</dd></div>
+<div><dt>ports/<a href="../gems/picoruby-ractor/ports/posix/hal.c">posix</a>, <a href="../gems/picoruby-ractor/ports/esp32/hal.c">esp32</a></dt><dd>Locks, threads, the clock and waiting for I/O on each platform. wasm uses <code>posix</code></dd></div>
+<div><dt>capabilities/</dt><dd>Makes the list of what Ractors can do in a build. The lint and <code>Ractor.supports?</code> read it</dd></div>
+<div><dt><a href="../gems/picoruby-ractor/object_types.rb">object_types.rb</a></dt><dd>Replaces headers of mruby, so that a moved object is recognized through any reference that is left</dd></div>
+</dl>
+<h3>The other directories</h3>
+<dl class="map">
+<div><dt>gems/picoruby-ractor-*/</dt><dd><code>sharing</code> has two layers, storage in C and Ruby above it. <code>socket</code> adds to an existing gem from outside, without changing it. <code>active-object</code> and <code>pipeline</code> have no Ruby source of their own</dd></div>
+<div><dt><a href="../upstream/upstream.rb">upstream/</a></dt><dd>Gets the gems of others that <code>active-object</code> and <code>pipeline</code> build in: <a href="https://github.com/ko1/ractor-sharing">ractor-sharing</a> and <a href="https://github.com/ko1/ractor-pipeline">ractor-pipeline</a></dd></div>
+<div><dt>examples/</dt><dd>Examples for users. <code>picobrick-ractor/</code> is an mrbgem that reopens the classes of picobrick. The <code>web</code> build of <code>quality:settings</code> runs its tests</dd></div>
+<div><dt>build_config/</dt><dd><code>host.rb</code> is the everyday build. <code>targets/</code> has examples that use no environment variables, and configs that only make lists</dd></div>
+<div><dt>test/</dt><dd>Tools that run the tests, and tools that compare the descriptions, types and lists with the real thing. The tests of a gem are in its own <code>test/</code></dd></div>
+<div><dt>compat/, cruby/</dt><dd>Tools that run the same programs on CRuby and compare, and <code>Ractor.supports?</code> for CRuby</dd></div>
+<div><dt>bench/</dt><dd>Measurements of speed and memory, and long runs</dd></div>
+<div><dt>lint/</dt><dd>The RuboCop plugin. It runs on CRuby alone</dd></div>
+<div><dt>esp32/, patches/</dt><dd>A patch for R2P2-ESP32, and the patch for mruby that <code>share: :frozen</code> needs</dd></div>
+</dl>
+
+<h2 id="rules">Rules that must not be broken</h2>
 <ul class="rules">
-<li><b>VMは、ほかのVMのオブジェクトに触らない。</b> 渡すのはメッセージか共有オブジェクトだけです。同じVMに相乗りしているRactorの間でも、必ず写します。</li>
-<li><b>RactorのVMにあるクラスは凍結しておく。</b> 相乗りした相手に、変更が見えてしまうためです。写す時だけ<code>frozen</code>を外し、すぐに戻します。グローバル変数と、中まで凍結していない定数は、使う所で例外にします（<code>$stdout</code>など、Ractorごとに持つ物は除く）。</li>
-<li><b>例外が出てもVMの外のメモリを漏らさない。</b> <code>ractor_malloc</code>した物を持ったまま、例外を出しうるmrubyの関数を呼ぶ時は、<code>mrb_protect_error</code>で受け、放してから投げ直します。</li>
-<li><b>メッセージを書く間に作った物は<code>w_new</code>で書く。</b> 書き出しは、同じ物かどうかをアドレスで見分けます。途中でGCがアドレスを使い回すと、別の物が同じ物に見えます。</li>
-<li><b><code>region.c</code>と<code>patches/mruby-shared-contents.patch</code>は対で直す。</b> 凍結した中身の共有は、両方で1つの仕組みです。</li>
-<li><b>moveした物の見分けは、<code>mrb_type</code>を通ることに頼っている。</b> 値の型を直に読むコードがmrubyに増えると、そこだけ見逃します。<code>test/moved.rb</code>が、組み込みのメソッドにmoveした物を渡して探します。</li>
-<li><b><code>ports/esp32/hal.c</code>から<code>mrb_state</code>の中身に触らない。</b> このファイルはESP-IDFがコンパイルし、フィールドの並びがほかと違います。</li>
-<li><b><code>active-object</code>と<code>pipeline</code>のRubyは、元のgemの写しのまま保つ。</b> 直すのは<code>sig/</code>と<code>mrbgem.rake</code>だけです。</li>
+<li><b>A VM never touches an object of another VM.</b> Only messages and shared objects are passed. Even between Ractors that share a VM, everything is copied.</li>
+<li><b>Classes in the VM of a Ractor stay frozen.</b> Otherwise the Ractors that share the VM would see changes. Only while a class is copied, its <code>frozen</code> flag is taken off, and put back right after. Global variables, and constants that are not frozen all the way down, raise an exception where they are used (except those that each Ractor has for itself, such as <code>$stdout</code>).</li>
+<li><b>Memory outside of the VMs does not leak, even when an exception is raised.</b> If you call a function of mruby that may raise while you hold something from <code>ractor_malloc</code>, catch the exception with <code>mrb_protect_error</code>, free the memory, and raise it again.</li>
+<li><b>Write what you make while writing a message with <code>w_new</code>.</b> The writer uses addresses to tell whether two objects are the same. If the GC reuses an address in between, a different object looks like the same one.</li>
+<li><b>Change <code>region.c</code> and <code>patches/mruby-shared-contents.patch</code> together.</b> Sharing frozen contents is one mechanism in two places.</li>
+<li><b>Recognizing moved objects depends on code going through <code>mrb_type</code>.</b> If mruby gets new code that reads the type of a value directly, moved objects are missed there. <code>test/moved.rb</code> passes moved objects to the built-in methods to find such places.</li>
+<li><b><code>ports/esp32/hal.c</code> does not touch what is inside an <code>mrb_state</code>.</b> ESP-IDF compiles this file, and its fields are laid out differently from those of the other files.</li>
+<li><b>The code of others stays out of this repository and is built in without a change.</b> A build gets it at a fixed commit. If it needs something else on PicoRuby, add that from outside, as <code>upstream/before.rb</code> and <code>examples/picobrick-ractor/</code> do.</li>
 </ul>
 
-<h2 id="after">直した後</h2>
-<p>テストは、gemごとの<code>test/</code>に足します。1件だけ流すには、<code>ruby test/each.rb -n テストの名前 PicoRubyのパス</code>と書きます。</p>
-<p><a href="development.md">開発の手順</a>に、直した所ごとに足すテスト、計測し直すタスク、一覧と型の作り直し、PicoRubyの版の上げ方、分かっている弱点があります。</p>
-<p>利用者から見た動きが変わったら、次の文書も直します。</p>
+<h2 id="after">After a change</h2>
+<p>Add tests to the <code>test/</code> of the gem. To run a single one, use <code>ruby test/each.rb -n NAME_OF_THE_TEST PATH_OF_PICORUBY</code>.</p>
+<p><a href="development.md">Working on this gem</a> has the tests to add for each kind of change, the tasks that measure again, how to make the lists and types again, how to move to another version of PicoRuby, and the known weaknesses.</p>
+<p>If users will see a change in behavior, update these documents too.</p>
 <dl class="map">
-<div><dt>CRubyと違う動き</dt><dd><a href="cruby.md">cruby.md</a>。書き方から分かる違いなら<a href="lint.md">lint.md</a>も</dd></div>
-<div><dt>公開するメソッドや引数</dt><dd><code>mrblib/</code>のコメントと<code>sig/</code>。読み方は<a href="types.md">types.md</a></dd></div>
-<div><dt>build configの設定</dt><dd><a href="build.md">build.md</a>と<a href="design.md">design.md</a></dd></div>
-<div><dt>速さやメモリ</dt><dd><a href="benchmarks.md">benchmarks.md</a>と<a href="guide.md">guide.md</a></dd></div>
-<div><dt>動く環境、始め方、主な制限</dt><dd><a href="../README.md">README.md</a>と<a href="../esp32/README.md">esp32/README.md</a></dd></div>
+<div><dt>Behavior that differs from CRuby</dt><dd><a href="cruby.md">cruby.md</a>, and <a href="lint.md">lint.md</a> if the difference can be seen in the code</dd></div>
+<div><dt>Public methods and arguments</dt><dd>The comments in <code>mrblib/</code> and <code>sig/</code>. <a href="types.md">types.md</a> says how to read them</dd></div>
+<div><dt>Settings of the build config</dt><dd><a href="build.md">build.md</a> and <a href="design.md">design.md</a></dd></div>
+<div><dt>Speed and memory</dt><dd><a href="benchmarks.md">benchmarks.md</a> and <a href="guide.md">guide.md</a></dd></div>
+<div><dt>Platforms, first steps, main limits</dt><dd><a href="../README.md">README.md</a> and <a href="../esp32/README.md">esp32/README.md</a></dd></div>
 </dl>
 </main>
-<footer>リンク先の<code>.md</code>とソースは、手元で開くと文字のまま表示されます。</footer>
+<footer>The <code>.md</code> files and sources that this page links to open as plain text when you view them on your machine.</footer>
 </body>
 </html>

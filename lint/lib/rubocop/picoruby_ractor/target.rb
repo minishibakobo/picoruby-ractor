@@ -17,8 +17,8 @@ module RuboCop
         path = File.file?(shipped) ? shipped : File.expand_path(entry['list'].to_s, dir)
         unless File.file?(path)
           names = Dir["#{SHIPPED}/*.json"].map { |f| File.basename(f, '.json') }.sort
-          raise ValidationError, "Ractor/Targets: #{entry['list']} の一覧がありません。名前は #{names.join('、')}、" \
-                                 'ほかはビルドが書き出した ractor_capabilities.json のパスです。'
+          raise ValidationError, "Ractor/Targets: there is no list named #{entry['list']}. Use one of #{names.join(', ')}, " \
+                                 'or the path of a ractor_capabilities.json that a build wrote.'
         end
         text = File.read(path)
         new(JSON.parse(text), entry['levels'] || {}, Digest::SHA256.hexdigest(text), path)
@@ -33,7 +33,7 @@ module RuboCop
 
       def initialize(list, levels, digest, path)
         unless list['schema'] == SCHEMA
-          raise ValidationError, "Ractor/Targets: #{path} の形（schema #{list['schema'].inspect}）は、このlintでは読めません。"
+          raise ValidationError, "Ractor/Targets: this lint cannot read the format of #{path} (schema #{list['schema'].inspect})"
         end
 
         @list, @levels, @digest = list, levels, digest
