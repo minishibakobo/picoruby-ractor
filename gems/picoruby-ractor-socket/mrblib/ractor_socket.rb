@@ -12,6 +12,24 @@ class Ractor
     end
     found
   end
+
+  # call-seq:
+  #   Ractor.select_io(readers, writers = nil, timeout: nil) -> [readers, writers, []] or nil
+  #
+  # Waits until one of the IOs is ready, and answers as IO.select does. IO.select waits in C, where it stops all the Ractors
+  # that share the VM; this looks every 2 ms, and the others go on.
+  def self.select_io(readers, writers = nil, timeout: nil)
+    until_when = timeout && Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+    while true
+      found = IO.select(readers, writers, nil, 0)
+      return found if found
+
+      left = until_when ? until_when - Process.clock_gettime(Process::CLOCK_MONOTONIC) : 1
+      return nil if left <= 0
+
+      sleep(left < 0.002 ? left : 0.002)
+    end
+  end
 end
 
 if Ractor.main?

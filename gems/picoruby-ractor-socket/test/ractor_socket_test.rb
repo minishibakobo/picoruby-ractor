@@ -154,6 +154,25 @@ class RactorSocketTest < Picotest::Test
     end
   end
 
+  def test_select_io_lets_the_others_go_on
+    with_server do |server, port|
+      far = Array.new(2) { TCPSocket.new("127.0.0.1", port) }
+      r = Ractor.new do
+        ios = [Ractor.receive, Ractor.receive]
+        Ractor.main.send(Ractor.select_io(ios, timeout: 0.02))
+        ready = Ractor.select_io(ios, timeout: 5)[0]
+        [ready.size, ios.index(ready[0]), ready[0].gets]
+      end
+      2.times { r.send(server.accept, move: true) }
+      assert_nil Ractor.receive
+      # as many as there are VMs, and more: some share the one that waits
+      assert_equal (0...16).to_a, (0...16).map { |i| Ractor.new(i) { |n| n } }.map(&:value)
+      far[1].write("here\n")
+      assert_equal [1, 1, "here\n"], r.value
+      far.each(&:close)
+    end
+  end
+
   def test_a_long_write_waits_for_the_reader
     with_server do |server, port|
       s = TCPSocket.new("127.0.0.1", port)
