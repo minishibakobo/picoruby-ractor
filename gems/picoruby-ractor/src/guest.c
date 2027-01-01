@@ -198,8 +198,7 @@ ractor_host_unblocks(void)
 }
 
 bool
-ractor_park_for_time(
-mrb_state *mrb, int64_t deadline)
+ractor_park_for_time(mrb_state *mrb, int64_t deadline)
 {
   return park(mrb, FOR_TIME, NULL, deadline);
 }

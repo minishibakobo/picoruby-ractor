@@ -161,12 +161,19 @@ We did not measure members who come and go, or members who read slowly.
 
 ## Passing a large table
 
-A frozen table of 20,000 rows (each row is a Hash). Sharing it needs [a setting](design.md#sharing-frozen-contents).
+A frozen table of 20,000 rows, as a Hash and as a [`Ractor::Table`](design.md#sharing-frozen-contents). Measured on January 1, 2027, on a virtual machine (Linux, aarch64) with 4 cores. Compare only within this table.
 
-| | Copied (default) | Shared | CRuby |
-|---|---|---|---|
-| Pass it once | 53 ms | 0.03 ms | 0.03 ms |
-| Extra memory when 8 Ractors hold it | 73 MB | 0.05 MB | 0.2 MB |
+| | Hash | `Ractor::Table` |
+|---|---|---|
+| Make it ready to pass | 5.9 ms | 8.2 ms |
+| Pass it for the first time, and use it | 31 ms | 0.06 ms |
+| Pass it again | 27 ms | 0.03 ms |
+| Extra memory when 8 Ractors hold it | 93 MB | 0 MB |
+| 300,000 look-ups in the main Ractor | 78–82 ms | 72 ms |
+| The same in another Ractor | 72 ms | 68 ms |
+| `each` over all rows | 4.8 ms | 4.8 ms |
+
+`to_h` makes a Hash of all rows again, in 11 ms.
 
 ## Running for a long time
 
