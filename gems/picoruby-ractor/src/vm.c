@@ -12,6 +12,21 @@ RACTOR_THREAD_LOCAL ractor_vm *ractor_vm_now;
 #endif
 static ractor_vm main_vm;
 
+/* mruby-errno makes the class of an error when it is first asked for. In a VM whose classes are closed to changes that
+ * would be too late: so all of them are made now. */
+static void
+errno_all(mrb_state *mrb)
+{
+  mrb_value top = mrb_obj_value(mrb->object_class);
+  if (!mrb_const_defined_at(mrb, top, MRB_SYM(Errno))) return;
+  mrb_value errno_module = mrb_const_get(mrb, top, MRB_SYM(Errno)), names = mrb_funcall_id(mrb, errno_module, MRB_SYM(constants), 0);
+  for (mrb_int i = 0; i < RARRAY_LEN(names); i++) {
+    int ai = mrb_gc_arena_save(mrb);
+    mrb_const_get(mrb, errno_module, mrb_symbol(RARRAY_PTR(names)[i]));
+    mrb_gc_arena_restore(mrb, ai);
+  }
+}
+
 static void
 gems_final(mrb_state *mrb)
 {
@@ -118,6 +133,7 @@ gems_init(mrb_state *mrb, void *ud)
   ractor_board_io_init(mrb);
 #endif
   mrb_state_atexit(mrb, gems_final);
+  errno_all(mrb);
   return mrb_nil_value();
 }
 
@@ -160,12 +176,6 @@ ractor_vm_open(void)
   }
   else {
     mrb_objspace_each_objects(vm->mrb, freeze_each, NULL);
-    /* mruby-errno makes the class of an error when it is first asked for, and all of them from the start would take
-     * 30 KB for each VM: this module stays open. */
-    mrb_value top = mrb_obj_value(vm->mrb->object_class);
-    if (mrb_const_defined_at(vm->mrb, top, MRB_SYM(Errno))) {
-      mrb_class_ptr(mrb_const_get(vm->mrb, top, MRB_SYM(Errno)))->frozen = 0;
-    }
   }
   ractor_vm_now = before;
   return vm;
