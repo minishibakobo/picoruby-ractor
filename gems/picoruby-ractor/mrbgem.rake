@@ -24,7 +24,7 @@ MRuby::Gem::Specification.new('picoruby-ractor') do |spec|
   #   vms:    so many VMs in all, each on its thread; the Ractors are tasks of these (src/guest.c). 0: a VM for each
   #           Ractor. :cores: a VM for each core of the machine that it runs on, 7 at most: mruby-task knows 8
   #           (MRB_TASK_MAX_VMS), and one is the main one. Without it, PCs and Linux get :cores, wasm with one thread
-  #           gets 1, and boards and wasm with threads get 0
+  #           and the RP2350 get 1 (the RP2350 can have no other), and other boards and wasm with threads get 0
   #   moved:  :checked: what was moved to another Ractor raises wherever a reference to it is left (src/share.c).
   #           :fast: one that is left in an Array, a Hash, an instance variable or a block may count as an empty object
   #   gems:   the names of more gems that a Ractor's VM has, beside safe_gems

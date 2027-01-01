@@ -34,7 +34,7 @@ module RactorCapabilities
       wasm = defines.include?('PICORB_PLATFORM_WASM')
       threads = !wasm || [env['EMCC_CFLAGS'], *build.cc.flags].flatten.join(' ').include?('-pthread')
       most = (defines.filter_map { |d| d[/\AMRB_TASK_MAX_VMS=(\d+)/, 1] }.last || 8).to_i - 1
-      usual = threads ? (build.posix? && !wasm ? :cores : 0) : 1
+      usual = defines.include?('PICORB_PLATFORM_RP2') ? 1 : threads ? (build.posix? && !wasm ? :cores : 0) : 1
       new(vms: given[:vms] || usual, most: most, moved: given[:moved] || :checked, boxed: defines.any? { |d| d =~ /\AMRB_(WORD|NAN)_BOXING\z/ },
           gems: Array(given[:gems]), threads: threads).tap { |s| s.check(defines) }
     end
@@ -43,6 +43,7 @@ module RactorCapabilities
       bad "vms: #{vms.inspect} is neither :cores nor a number from 0 to #{@most} (mruby-task: MRB_TASK_MAX_VMS, one of them the main VM)" unless
         vms.is_a?(Integer) && vms.between?(0, @most)
       bad 'vms: 0 is a thread for each Ractor, and this build has one thread' if vms == 0 && !threads
+      bad 'vms: has to be 1 on the RP2350, which has one core to spare' if defines.include?('PICORB_PLATFORM_RP2') && vms != 1
       bad "moved: #{moved.inspect} is unknown; there is #{MOVES.map(&:inspect).join(', ')}" unless MOVES.include?(moved)
     end
 

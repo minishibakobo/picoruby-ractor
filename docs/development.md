@@ -103,7 +103,7 @@ Each thing is written in one place only. If two places disagree, what is in the 
 
 ## Porting to another platform
 
-A platform needs functions for locks, waiting, threads, the clock, memory and a timer. They are declared in `gems/picoruby-ractor/include/ractor_hal.h`, and `ports/posix/hal.c` and `ports/esp32/hal.c` are examples. The limit on the number of shared VMs (`vms:`) is the number of VMs that mruby-task can handle (`MRB_TASK_MAX_VMS`) minus the main one. With the defaults of `bfe79ff` that is 7. We have not tried other microcontrollers such as the RP2350.
+A platform needs functions for locks, waiting, threads, the clock, memory and a timer. They are declared in `gems/picoruby-ractor/include/ractor_hal.h`, and `ports/posix/hal.c` (threads of an operating system), `ports/esp32/hal.c` (FreeRTOS) and `ports/rp2350/hal.c` (two cores and no operating system) are examples. The limit on the number of shared VMs (`vms:`) is the number of VMs that mruby-task can handle (`MRB_TASK_MAX_VMS`) minus the main one. With the defaults of `bfe79ff` that is 7.
 
 ## Moving to another version of PicoRuby
 

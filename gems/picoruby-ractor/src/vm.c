@@ -5,7 +5,11 @@
 extern const struct ractor_vm_gem { void (*init)(mrb_state *); void (*final)(mrb_state *); } ractor_vm_gems[];
 extern const int ractor_vm_gems_n;
 
+#if defined(RACTOR_BY_CORE)
+ractor_vm *ractor_vm_by_core[2];
+#else
 RACTOR_THREAD_LOCAL ractor_vm *ractor_vm_now;
+#endif
 static ractor_vm main_vm;
 
 static void

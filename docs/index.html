@@ -143,7 +143,7 @@ rake</code></pre>
 <div><dt><a href="../gems/picoruby-ractor/src/table.c">src/table.c</a></dt><dd><code>Ractor::Table</code> and the bytes of long frozen Strings: what all VMs read in one place</dd></div>
 <div><dt><a href="../gems/picoruby-ractor/src/strmap.c">src/strmap.c</a></dt><dd>A table with strings as keys, for <code>code.c</code> and <code>vm.c</code></dd></div>
 <div><dt><a href="../gems/picoruby-ractor/include/ractor.h">include/ractor.h</a></dt><dd>What the C code of other gems can use. <code>sharing</code> and <code>socket</code> do</dd></div>
-<div><dt>ports/<a href="../gems/picoruby-ractor/ports/posix/hal.c">posix</a>, <a href="../gems/picoruby-ractor/ports/esp32/hal.c">esp32</a></dt><dd>Locks, threads, the clock and waiting for I/O on each platform. wasm uses <code>posix</code></dd></div>
+<div><dt>ports/<a href="../gems/picoruby-ractor/ports/posix/hal.c">posix</a>, <a href="../gems/picoruby-ractor/ports/esp32/hal.c">esp32</a>, <a href="../gems/picoruby-ractor/ports/rp2350/hal.c">rp2350</a></dt><dd>Locks, threads, the clock and waiting for I/O on each platform. wasm uses <code>posix</code></dd></div>
 <div><dt>capabilities/</dt><dd>Makes the list of what Ractors can do in a build. The lint and <code>Ractor.supports?</code> read it</dd></div>
 </dl>
 <h3>The other directories</h3>
@@ -157,6 +157,7 @@ rake</code></pre>
 <div><dt>bench/</dt><dd>Measurements of speed and memory, and long runs</dd></div>
 <div><dt>lint/</dt><dd>The RuboCop plugin. It runs on CRuby alone</dd></div>
 <div><dt>esp32/</dt><dd>How to build and try it with R2P2-ESP32</dd></div>
+<div><dt>rp2350/</dt><dd>Builds R2P2 with this gem for the RP2350, and a firmware that checks the port by itself</dd></div>
 </dl>
 
 <h2 id="rules">Rules that must not be broken</h2>
@@ -181,7 +182,7 @@ rake</code></pre>
 <div><dt>Public methods and arguments</dt><dd>The comments in <code>mrblib/</code> and <code>sig/</code>. <a href="types.md">types.md</a> says how to read them</dd></div>
 <div><dt>Settings of the build config</dt><dd><a href="build.md">build.md</a> and <a href="design.md">design.md</a></dd></div>
 <div><dt>Speed and memory</dt><dd><a href="benchmarks.md">benchmarks.md</a> and <a href="guide.md">guide.md</a></dd></div>
-<div><dt>Platforms, first steps, main limits</dt><dd><a href="../README.md">README.md</a> and <a href="../esp32/README.md">esp32/README.md</a></dd></div>
+<div><dt>Platforms, first steps, main limits</dt><dd><a href="../README.md">README.md</a> and <a href="../esp32/README.md">esp32/README.md</a>, <a href="../rp2350/README.md">rp2350/README.md</a></dd></div>
 </dl>
 </main>
 <footer>The <code>.md</code> files and sources that this page links to open as plain text when you view them on your machine.</footer>

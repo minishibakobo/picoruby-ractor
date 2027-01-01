@@ -27,6 +27,27 @@ typedef pthread_cond_t ractor_cond;
 #ifndef RACTOR_STACK_BYTES
 #define RACTOR_STACK_BYTES (16 * 1024)
 #endif
+#elif defined(PICORB_PLATFORM_RP2) || defined(PICO_RP2350)
+/* ports/rp2350/hal.c. The RP2040 has no atomic instructions, which this gem needs. */
+#if !defined(__ARM_ARCH_8M_MAIN__)
+#error "picoruby-ractor: of the Raspberry Pi Picos only those with an RP2350 work, on its Arm cores"
+#endif
+typedef struct { uint32_t held; } ractor_mutex;
+typedef struct { uint32_t rounds; } ractor_cond;
+#define RACTOR_MUTEX_INITIALIZER { 0 }
+/* The linker script of picoruby-r2p2 has no place for the thread-local variables of each core, so what a thread has
+ * of its own is found by the number of its core (CPUID of the SIO). */
+#define RACTOR_BY_CORE 1
+#define RACTOR_CORE_NOW (*(const volatile uint32_t *)0xd0000000)
+#ifndef RACTOR_STACK_BYTES
+#define RACTOR_STACK_BYTES (16 * 1024)
+#endif
+/* Before anything else, on the main VM. */
+struct mrb_state;
+void ractor_hal_main_init(struct mrb_state *mrb);
+#define RACTOR_MAIN_INIT(mrb) ractor_hal_main_init(mrb)
+/* The most of its stack that core 1 has used. */
+size_t ractor_hal_stack_used(void);
 #else
 #error "picoruby-ractor: this platform has no port yet (see include/ractor_hal.h)"
 #endif
@@ -41,6 +62,10 @@ typedef pthread_cond_t ractor_cond;
 #else
 #define RACTOR_THREADS 1
 #endif
+#endif
+
+#ifndef RACTOR_MAIN_INIT
+#define RACTOR_MAIN_INIT(mrb) ((void)0)
 #endif
 
 /* Bytes of C stack a Ractor's thread gets. */
