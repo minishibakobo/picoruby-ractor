@@ -138,6 +138,28 @@ class Ractor
     __freeze(copy ? __copy(obj) : obj)
   end
 
+  # call-seq:
+  #   Ractor.pause { ... } -> object
+  #
+  # Runs the block while the other Ractors stand still, and answers what it answers. On a board whose program is in the flash
+  # (the RP2350), a Ractor can not run while the main one writes a file there or reads the BOOTSEL button:
+  #
+  #   Ractor.pause { File.open("/home/log.txt", "a") { |f| f.puts line } }
+  #
+  # Without this the board stops, or goes on with wrong code. Nothing tells before it happens. Where there is no Ractor yet,
+  # and after the last one has ended, it is still needed once any has run.
+  #
+  # To wait for another Ractor in the block raises Ractor::Error, as it can not answer. To send is fine. Only the main Ractor
+  # can do this. On other platforms the others go on, and the rest is the same. CRuby has no such method.
+  def self.pause
+    __pause(true)
+    begin
+      yield
+    ensure
+      __pause(false)
+    end
+  end
+
   # The keyword is `self:`, which a method body can not name as a variable.
   # call-seq:
   #   Ractor.shareable_proc(self: nil) { |*args| ... } -> proc

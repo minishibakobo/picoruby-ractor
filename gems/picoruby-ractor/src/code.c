@@ -82,6 +82,7 @@ export_put(mrb_state *mrb, const char *key, ractor_message *m)
   if (x) {
     ractor_mutex_lock(&exports_mutex);
     struct strmap_entry *e = strmap_put(&exports, key);
+    ractor_message_fit(m);
     *x = (struct export){ 1, m, exports_version };
     if (e) {
       old = e->val;
@@ -410,6 +411,18 @@ class_var_shareable_p(mrb_state *mrb, struct RClass *c, mrb_sym name)
   return !mrb_cv_defined(mrb, cv, name) || ractor_shareable_p(mrb, mrb_cv_get(mrb, cv, name));
 }
 
+/* Looking through the code leaves many short strings. With GC.scheduler_driven nobody collects them before the whole
+ * export is done: the VM takes page after page, and when there is no memory for one it raises, even if the collection
+ * that it does then has freed enough. So this collects before they are many. */
+#define STRINGS_PER_COLLECTION 256
+
+static void
+collect_strings(mrb_state *mrb)
+{
+  mrb_gc *gc = &mrb->gc;
+  if (!gc->auto_step && gc->live >= gc->live_after_mark + STRINGS_PER_COLLECTION) mrb_full_gc(mrb);
+}
+
 static void
 reach_irep(struct reach *s, const mrb_irep *irep, uint32_t depth)
 {
@@ -422,6 +435,7 @@ reach_irep(struct reach *s, const mrb_irep *irep, uint32_t depth)
     struct insn i;
     pc = decode(pc, &i);
     int ai = mrb_gc_arena_save(mrb);
+    collect_strings(mrb);
     struct RClass *now = NULL;
     switch (i.op) {
     case OP_GETUPVAR:
@@ -533,6 +547,36 @@ w_scope(writer *w, struct reach *s, const struct RProc *p, uint32_t level)
   }
 }
 
+/* Whether another VM can run this very code. That of the gems is in the program itself and never changes (on a board: in
+ * the flash), so there is no need to take memory for a copy. Its symbols have to be those that the build numbered, which
+ * are the same in all VMs, and guard_irep must have nothing to turn in it. */
+static bool
+fixed_irep(struct reach *s, const mrb_irep *irep)
+{
+  if ((irep->flags & MRB_IREP_STATIC) != MRB_IREP_STATIC) return false;
+  for (int i = 0; i < irep->slen; i++) {
+    if (irep->syms[i] > mrb_presym_max()) return false;
+  }
+  for (int i = 0; irep->lv && i + 1 < irep->nlocals; i++) {
+    if (irep->lv[i] > mrb_presym_max()) return false;
+  }
+  const mrb_code *pc = irep->iseq, *end = pc + irep->ilen;
+  while (pc < end) {
+    struct insn i;
+    pc = decode(pc, &i);
+    if (i.op == OP_GETGV || i.op == OP_SETGV) {
+      if (!ractor_own_global_p(mrb_sym_name(s->mrb, irep->syms[i.b]))) return false;
+    }
+    else if (i.op == OP_GETIV || i.op == OP_GETCV) {
+      if (strmap_find(&s->unshareable, mrb_sym_name(s->mrb, irep->syms[i.b]))) return false;
+    }
+  }
+  for (int i = 0; i < irep->rlen; i++) {
+    if (!fixed_irep(s, irep->reps[i])) return false;
+  }
+  return true;
+}
+
 struct code { struct reach *reach; writer *w; const struct RProc *proc; mrb_value self; struct RClass *self_class; };
 
 static mrb_value
@@ -553,14 +597,21 @@ code_write_body(mrb_state *mrb, void *ud)
   for (size_t i = 0; i < s->unshareable.cap; i++) {
     if (s->unshareable.tab[i].key) w_cstr(w, s->unshareable.tab[i].key);
   }
-  uint8_t *bin = NULL;
-  size_t size = 0;
-  if (mrb_dump_irep(mrb, c->proc->body.irep, MRB_DUMP_DEBUG_INFO, &bin, &size) != MRB_DUMP_OK) {
-    mrb_raise(mrb, ractor_error(mrb, "Error"), "the code of the block can not be written out");
+  const mrb_irep *irep = c->proc->body.irep;
+  if (fixed_irep(s, irep)) {
+    w_u32(w, 0); /* not a copy, but where it is */
+    w_bytes(w, &irep, sizeof(irep));
   }
-  w_u32(w, (uint32_t)size);
-  w_bytes(w, bin, size);
-  mrb_free(mrb, bin);
+  else {
+    uint8_t *bin = NULL;
+    size_t size = 0;
+    if (mrb_dump_irep(mrb, irep, MRB_DUMP_DEBUG_INFO, &bin, &size) != MRB_DUMP_OK) {
+      mrb_raise(mrb, ractor_error(mrb, "Error"), "the code of the block can not be written out");
+    }
+    w_u32(w, (uint32_t)size);
+    w_bytes(w, bin, size);
+    mrb_free(mrb, bin);
+  }
 
   mrb_value self = c->self;
   if (mrb_undef_p(self)) {
@@ -622,6 +673,21 @@ ractor_code_check(mrb_state *mrb, struct RProc *proc)
  * for where the block was made (writes_to), and must not be taken for the block's own when it goes on from here. */
 static const mrb_irep no_code = { .nlocals = 1, .nregs = 1, .flags = MRB_IREP_STATIC };
 
+/* The methods of a class have the same scopes around them, which hold nothing but the class: one for all of them, in
+ * place of two or three more objects for each method. */
+static struct RProc *
+shared_scope(reader *r, struct RProc *p)
+{
+  mrb_value seen = *r_scopes(r);
+  if (mrb_nil_p(seen)) return p;
+  for (mrb_int i = 0; i < RARRAY_LEN(seen); i++) {
+    struct RProc *q = mrb_proc_ptr(RARRAY_PTR(seen)[i]);
+    if (q->flags == p->flags && q->e.target_class == p->e.target_class && q->upper == p->upper) return q;
+  }
+  mrb_ary_push(r_mrb(r), seen, mrb_obj_value(p));
+  return p;
+}
+
 static struct RProc *
 r_scope(reader *r, mrb_irep *irep, mrb_value self)
 {
@@ -638,7 +704,8 @@ r_scope(reader *r, mrb_irep *irep, mrb_value self)
   p->e.target_class = c;
 
   uint32_t n = r_u32(r);
-  if (n > 0 || !mrb_undef_p(self)) {
+  /* a method gets its self from the call: an env for each would only take memory */
+  if (n > 0 || (!mrb_undef_p(self) && !(flags & MRB_PROC_SCOPE))) {
     mrb_value vals = mrb_ary_new_capa(mrb, n + 1);
     mrb_ary_push(mrb, vals, mrb_undef_p(self) ? mrb_nil_value() : self);
     for (uint32_t i = 0; i < n; i++) {
@@ -660,14 +727,14 @@ r_scope(reader *r, mrb_irep *irep, mrb_value self)
   }
   p->upper = r_scope(r, (mrb_irep *)&no_code, mrb_undef_value());
   mrb_write_barrier(mrb, (struct RBasic *)p);
-  return p;
+  return irep == &no_code && !MRB_PROC_ENV_P(p) ? shared_scope(r, p) : p;
 }
 
 static void install_patch(mrb_state *mrb, const char *key);
 
 /* Turns the reads and writes that a Ractor has to refuse when it comes to them into the lookup of a
  * constant of that name ("$a", "@a", "@@a"), which const_missing answers with the exception. The three
- * instructions have the same form. The bytecode is this VM's own copy. */
+ * instructions have the same form. The bytecode is this VM's own copy: see fixed_irep. */
 static void
 guard_irep(mrb_state *mrb, const mrb_irep *irep, const mrb_sym *names, uint32_t n)
 {
@@ -699,12 +766,14 @@ ractor_code_read(reader *r)
   guards = (mrb_sym *)(((uintptr_t)guards + sizeof(mrb_sym) - 1) & ~(uintptr_t)(sizeof(mrb_sym) - 1));
   for (uint32_t i = 0; i < guards_n; i++) guards[i] = mrb_intern_cstr(mrb, r_cstr(r));
   uint32_t size = r_u32(r);
-  mrb_irep *irep = mrb_read_irep_buf(mrb, r_bytes(r, size), size);
+  mrb_irep *irep;
+  if (size == 0) memcpy(&irep, r_bytes(r, sizeof(irep)), sizeof(irep));
+  else irep = mrb_read_irep_buf(mrb, r_bytes(r, size), size);
   if (irep == NULL) mrb_raise(mrb, ractor_error(mrb, "Error"), "the code of the block can not be read");
   /* a proc holds the irep from here on, also when something raises */
   struct RProc *holder = MRB_OBJ_ALLOC(mrb, MRB_TT_PROC, mrb->proc_class);
   holder->body.irep = irep;
-  if (!ractor_vm_now->main) guard_irep(mrb, irep, guards, guards_n);
+  if (size > 0 && !ractor_vm_now->main) guard_irep(mrb, irep, guards, guards_n);
   mrb_value self = r_value(r);
   return mrb_obj_value(r_scope(r, irep, self));
 }
@@ -1038,12 +1107,48 @@ as_exported_p(mrb_state *mrb, const char *path, struct RClass *c)
   return false;
 }
 
+/* A class leads to others, and these to more. Each is written when the one before it is done: inside each other, what all
+ * of them have half written would be in memory at once. */
+static mrb_value
+export_classes(mrb_state *mrb, void *ud)
+{
+  (void)ud;
+  ractor_vm *vm = ractor_vm_now;
+  while (vm->to_export_n > 0) {
+    struct RClass *c = vm->to_export[--vm->to_export_n];
+    int ai = mrb_gc_arena_save(mrb);
+    export_put(mrb, path_of(mrb, c), ractor_message_build(mrb, false, class_body, c));
+    mrb_gc_arena_restore(mrb, ai);
+  }
+  return mrb_nil_value();
+}
+
 void
 ractor_class_export(mrb_state *mrb, struct RClass *c)
 {
   const char *path = path_of(mrb, c);
   if (ractor_builtin_p(mrb, path) || !export_due(mrb, path) || as_exported_p(mrb, path, c)) return;
-  export_put(mrb, path, ractor_message_build(mrb, false, class_body, c));
+  ractor_vm *vm = ractor_vm_now;
+  if (vm->to_export_n == vm->to_export_cap) {
+    size_t cap = vm->to_export_cap ? vm->to_export_cap * 2 : 16;
+    struct RClass **p = ractor_realloc(vm->to_export, cap * sizeof(*p));
+    if (p == NULL) RACTOR_OOM(mrb);
+    vm->to_export = p;
+    vm->to_export_cap = cap;
+  }
+  vm->to_export[vm->to_export_n++] = c;
+  if (vm->exporting) return; /* its turn comes below */
+
+  mrb_bool error = FALSE;
+  vm->exporting = true;
+  mrb_value v = mrb_protect_error(mrb, export_classes, NULL, &error);
+  vm->exporting = false;
+  vm->to_export_n = 0;
+  if (error) {
+    /* those that were still to come are not there: all are looked at again the next time */
+    for (int i = 0; i < c_classes_n; i++) c_classes[i].stamp = 0;
+    mrb_exc_raise(mrb, v);
+  }
 }
 
 struct constant { struct RClass *owner; mrb_sym name; mrb_value v; };
@@ -1222,6 +1327,8 @@ r_methods(reader *r, struct RClass *c)
 {
   mrb_state *mrb = r_mrb(r);
   mrb_value before = r_value(r), after = r_value(r);
+  mrb_value outer_scopes = *r_scopes(r);
+  *r_scopes(r) = mrb_ary_new(mrb);
   c->frozen = 0;
   for (mrb_int i = RARRAY_LEN(before); i > 0; i--) mrb_prepend_module(mrb, c, mrb_class_ptr(RARRAY_PTR(before)[i - 1]));
   for (mrb_int i = RARRAY_LEN(after); i > 0; i--) mrb_include_module(mrb, c, mrb_class_ptr(RARRAY_PTR(after)[i - 1]));
@@ -1232,6 +1339,7 @@ r_methods(reader *r, struct RClass *c)
     r_method(r, c, name, visibility);
     mrb_gc_arena_restore(mrb, ai);
   }
+  *r_scopes(r) = outer_scopes;
 }
 
 /* "A::B::C": the place of the last "::", or NULL. */

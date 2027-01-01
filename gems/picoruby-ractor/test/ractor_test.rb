@@ -625,4 +625,90 @@ class RactorTest < Picotest::Test
     box, list, table, block = left_behind({ a: 1 })
     assert_equal [], none_raised([-> { {}.merge(box.it) }, -> { h = { **list[0] }; h }, -> { table[:it][:a] }, -> { block.call.each { } }])
   end
+
+  # The main Ractor skips the look through its classes when they are as they were. Each of these has to be seen.
+  class Changing
+    LIST = [1, 2]
+    WORDS = ['a'.dup]
+    @at = 1
+    def self.at = @at
+    def self.at=(v)
+      @at = v
+    end
+    def self.name_it = 'first'
+    def it = 1
+    def late = word_that_comes_later
+    def list = LIST
+    def words = WORDS
+  end
+
+  module ChangingLater
+    def extra = 'extra'
+  end
+
+  def seen_by_a_ractor(name, on_class = false)
+    2.times { Ractor.new { Changing.new.it }.value } # nothing changes between these
+    Ractor.new(name, on_class) { |m, c| (c ? Changing : Changing.new).__send__(m) }.value
+  rescue Ractor::RemoteError => e
+    e.cause.class
+  end
+
+  def test_what_changes_between_two_ractors_is_seen
+    assert_equal 1, seen_by_a_ractor(:it)
+    Changing.class_eval { def it = 2 }
+    assert_equal 2, seen_by_a_ractor(:it)
+
+    assert_equal 'first', seen_by_a_ractor(:name_it, true)
+    Changing.singleton_class.class_eval { def name_it = 'second' }
+    assert_equal 'second', seen_by_a_ractor(:name_it, true)
+
+    assert_equal 1, seen_by_a_ractor(:at, true)
+    Changing.at = 2
+    assert_equal 2, seen_by_a_ractor(:at, true)
+
+    assert_equal Ractor::IsolationError, seen_by_a_ractor(:list)
+    Changing::LIST.freeze
+    assert_equal [1, 2], seen_by_a_ractor(:list)
+
+    Changing::WORDS.freeze # what is in it is not
+    assert_equal Ractor::IsolationError, seen_by_a_ractor(:words)
+    Changing::WORDS[0].freeze
+    assert_equal ['a'], seen_by_a_ractor(:words)
+
+    assert_equal NoMethodError, seen_by_a_ractor(:late)
+    Object.class_eval { def word_that_comes_later = 'now' }
+    assert_equal 'now', seen_by_a_ractor(:late)
+
+    assert_equal NoMethodError, seen_by_a_ractor(:extra)
+    Changing.include(ChangingLater)
+    assert_equal 'extra', seen_by_a_ractor(:extra)
+  end
+
+  def test_pause_answers_what_the_block_does_and_lets_nobody_wait_in_it
+    go = Ractor.new { Ractor.receive }
+    assert_equal 3, Ractor.pause { Ractor.pause { go << 1 }; 3 }
+    assert_equal 1, go.value
+    late = Ractor.new { Ractor.receive }
+    assert_raise(Ractor::Error) { Ractor.pause { late.join } }
+    assert_raise(Ractor::Error) { Ractor.pause { Ractor.receive(timeout: 5) } }
+    assert_raise(ArgumentError) { Ractor.pause { raise ArgumentError } }
+    late << 2
+    assert_equal 2, late.value # none of these has left it paused
+  end
+
+  def test_only_the_main_ractor_can_pause
+    e = assert_raise(Ractor::RemoteError) { Ractor.new { Ractor.pause { } }.value }
+    assert_equal Ractor::Error, e.cause.class
+  end
+
+  def test_garbage_is_collected_while_the_main_ractor_waits
+    GC.start
+    GC.scheduler_driven = true
+    before = ObjectSpace.count_objects[:TOTAL]
+    1000.times { |i| Ractor.new(i) { |n| n }.value }
+    grown = ObjectSpace.count_objects[:TOTAL] - before
+    assert_true grown < 6000
+  ensure
+    GC.scheduler_driven = false
+  end
 end

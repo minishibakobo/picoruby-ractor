@@ -1,30 +1,34 @@
 /* RP2350 port, without an operating system: core 1 is the one thread there is to give, for the one VM that all
  * Ractors share (RACTOR_VMS=1). The main VM stays on core 0 with the USB, the radio and everything else.
- * The CMake of the firmware compiles this file (rp2350/ractor.cmake), not PicoRuby's rake, as it needs the pico-sdk.
+ * CMake compiles this file (rp2350/CMakeLists.txt), not PicoRuby's rake, as it needs the pico-sdk.
  *
- * PicoRuby bfe79ff is written for one core. What would break with two is mended here, by the linker's --wrap:
- *   mrb_task_disable_irq, _enable_irq   count how deep they are in one variable: core 1 gets its own
- *   flash_range_erase, _program         the flash can not be read meanwhile, and the program is in it: core 1 waits in RAM
- *   Machine_bootsel_pressed_q           the same, for a moment
- *   mrb_hal_write, mrb_hal_flush        the USB belongs to core 0: what core 1 writes goes there through a ring
- *   multicore_launch_core1, _reset_core1  who else uses core 1 (picoruby-psg) */
+ * PicoRuby is written for one core, and nothing of it is changed. So core 1 never calls what belongs to core 0:
+ *   interrupts   mrb_task_disable_irq counts in one variable for the chip. The VM of the Ractors enters its exclusion once
+ *                and stays in it (ractor_hal_tick_start), so that mruby-task has no reason to call that again, and its tick
+ *                leaves the queues of tasks alone.
+ *   output       goes to core 0 through a ring (ractor_hal_write).
+ *   the flash    can not be read while it is written, and the program is in it: whoever writes holds core 1 meanwhile
+ *                (ractor_hal_hold). */
 #include <stdlib.h>
 #include <string.h>
 
 #include "pico/multicore.h"
 #include "pico/stdlib.h"
 #include "hardware/exception.h"
-#include "hardware/flash.h"
 #include "hardware/sync.h"
 #include "hardware/timer.h"
 #if defined(PICO_CYW43_ARCH_POLL)
 #include "pico/cyw43_arch.h"
 #endif
 
-#include "hal.h" /* picoruby-machine */
+#include "task.h" /* mruby-task */
 #include "../../include/ractor_hal.h"
 
-static enum { CORE1_FREE, CORE1_RACTORS, CORE1_OTHER } core1_use;
+/* picoruby-machine; its hal.h does not go together with the headers of mruby-task */
+int mrb_hal_write(int fd, const void *buf, int nbytes);
+void picorb_scheduler_service_add(mrb_state *mrb, void (*fn)(mrb_state *mrb, void *ud), void *ud);
+
+static bool core1_taken;
 static volatile bool core1_ready;
 static uint32_t *core1_stack;
 
@@ -47,21 +51,31 @@ pause_core(void)
 
 /* ---- locks: between the two threads, never in an interrupt ---- */
 
+static uint32_t locks_held[2]; /* by each core */
+
 void ractor_mutex_init(ractor_mutex *m) { __atomic_store_n(&m->held, 0, __ATOMIC_RELEASE); }
 void ractor_mutex_destroy(ractor_mutex *m) { (void)m; }
 
 void
 ractor_mutex_lock(ractor_mutex *m)
 {
+  uint core = get_core_num();
+  /* core 1 must not be stopped (ractor_hal_hold) with a lock that core 0 then waits for */
+  if (core == 1) __asm volatile ("cpsid i" : : : "memory");
+  locks_held[core]++;
   while (__atomic_exchange_n(&m->held, 1, __ATOMIC_ACQUIRE) != 0) __wfe();
 }
 
 void
 ractor_mutex_unlock(ractor_mutex *m)
 {
+  uint core = get_core_num();
   __atomic_store_n(&m->held, 0, __ATOMIC_RELEASE);
   __dsb();
   __sev();
+  if (--locks_held[core] > 0) return;
+  if (core == 1) __asm volatile ("cpsie i" : : : "memory");
+  else write_out(); /* what a Ractor wrote before it sent this comes before what the main one writes about it */
 }
 
 void ractor_cond_init(ractor_cond *c) { c->rounds = 0; }
@@ -98,9 +112,10 @@ ractor_sleep_us(int64_t us)
 
 /* ---- core 1 ---- */
 
-/* The timer of picoruby-machine ticks the main VM, every millisecond. The VM of the Ractors gets one that interrupts
- * core 1: to keep the timer out, mruby-task turns off the interrupts of the core that it runs on. */
-#define TICK_US 1000
+/* The timer of picoruby-machine ticks the main VM, every millisecond. The VM of the Ractors has one of its own on core 1.
+ * It does the part of mrb_tick that ends a slice. The other part wakes the tasks that sleep in the queues of mruby-task,
+ * and a Ractor does not sleep there (src/guest.c). */
+#define TICK_US (MRB_TICK_UNIT * 1000)
 static mrb_state *ticked;
 static int tick_alarm = -1;
 
@@ -114,11 +129,24 @@ static void
 tick(uint alarm)
 {
   (void)alarm;
-  if (ticked) picorb_tick(ticked);
+  if (ticked) {
+    mrb_task *t = ticked->task.queues[MRB_TASK_QUEUE_READY];
+    ticked->task.tick++;
+    if (t && t->status == MRB_TASK_STATUS_RUNNING && t->timeslice > 0 && --t->timeslice == 0) ticked->task.switching = TRUE;
+  }
   tick_again();
 }
 
-void ractor_hal_tick_start(mrb_state *mrb) { ticked = mrb; }
+void
+ractor_hal_tick_start(mrb_state *mrb)
+{
+  /* The VM is made on core 0. Its first exclusion turns off the interrupts of that core, and they come on again right
+   * after, but the VM stays in the exclusion: mruby-task counts for each VM, and only the first one counts on the chip. */
+  mrb_task_excl_enter(mrb);
+  mrb_task_enable_irq();
+  ticked = mrb;
+}
+
 void ractor_hal_tick_stop(mrb_state *mrb) { if (ticked == mrb) ticked = NULL; }
 
 static struct { void (*main)(void *); void *arg; } start;
@@ -140,10 +168,22 @@ core1_main(void)
 #define STACK_HEADROOM 2048
 #define STACK_PAINT 0x5AC0FFEEu
 
+/* Whether core 1 waits in the ROM for something to run. What runs there does not give the answer. */
+static bool
+core1_free(void)
+{
+  uint32_t answer;
+  multicore_fifo_drain();
+  __sev();
+  return multicore_fifo_push_timeout_us(0, 1000) && multicore_fifo_pop_timeout_us(10000, &answer) && answer == 0;
+}
+
+static int holds;
+
 bool
 ractor_thread_start(void (*main)(void *), void *arg)
 {
-  if (core1_use != CORE1_FREE) return false;
+  if (core1_taken || holds > 0 || !core1_free()) return false;
   if (tick_alarm < 0) tick_alarm = hardware_alarm_claim_unused(false);
   if (tick_alarm < 0) return false;
   /* the SDK keeps core 1 from going below the end of its stack; that has to be a multiple of 8 */
@@ -155,7 +195,7 @@ ractor_thread_start(void (*main)(void *), void *arg)
 #endif
   start.main = main;
   start.arg = arg;
-  core1_use = CORE1_RACTORS;
+  core1_taken = true;
   multicore_launch_core1_with_stack(core1_main, core1_stack, RACTOR_STACK_BYTES);
   while (!core1_ready) __wfe();
   return true;
@@ -170,105 +210,23 @@ ractor_hal_stack_used(void)
   return (n - i) * sizeof(uint32_t);
 }
 
-void __real_multicore_launch_core1(void (*entry)(void));
-void __real_multicore_reset_core1(void);
-
-void
-__wrap_multicore_launch_core1(void (*entry)(void))
-{
-  if (core1_use == CORE1_RACTORS) panic("core 1 runs the Ractors");
-  core1_use = CORE1_OTHER;
-  __real_multicore_launch_core1(entry);
-}
-
-void
-__wrap_multicore_reset_core1(void)
-{
-  if (core1_use == CORE1_RACTORS) panic("core 1 runs the Ractors");
-  __real_multicore_reset_core1();
-  core1_use = CORE1_FREE;
-}
-
-/* ---- interrupts of one core ---- */
-
-void __real_mrb_task_disable_irq(void);
-void __real_mrb_task_enable_irq(void);
-static uint32_t core1_irq_depth;
-
-void
-__wrap_mrb_task_disable_irq(void)
-{
-  if (get_core_num() == 0) {
-    __real_mrb_task_disable_irq();
-    return;
-  }
-  __asm volatile ("cpsid i" : : : "memory");
-  core1_irq_depth++;
-}
-
-void
-__wrap_mrb_task_enable_irq(void)
-{
-  if (get_core_num() == 0) {
-    __real_mrb_task_enable_irq();
-    return;
-  }
-  if (--core1_irq_depth == 0) __asm volatile ("cpsie i" : : : "memory");
-}
-
 /* ---- the flash ---- */
 
-/* Core 1 never writes to the flash: no gem that does is in the VM of the Ractors. */
-static bool
-hold_core1(void)
-{
-  if (core1_use != CORE1_RACTORS || get_core_num() != 0) return false;
-  multicore_lockout_start_blocking();
-  return true;
-}
-
-static void
-release_core1(bool held)
-{
-  if (held) multicore_lockout_end_blocking();
-}
-
-void __real_flash_range_erase(uint32_t at, size_t n);
-void __real_flash_range_program(uint32_t at, const uint8_t *data, size_t n);
-bool __real_Machine_bootsel_pressed_q(void);
-
 void
-__wrap_flash_range_erase(uint32_t at, size_t n)
+ractor_hal_hold(bool hold)
 {
-  bool held = hold_core1();
-  __real_flash_range_erase(at, n);
-  release_core1(held);
-}
-
-void
-__wrap_flash_range_program(uint32_t at, const uint8_t *data, size_t n)
-{
-  bool held = hold_core1();
-  __real_flash_range_program(at, data, n);
-  release_core1(held);
-}
-
-bool
-__wrap_Machine_bootsel_pressed_q(void)
-{
-  bool held = hold_core1();
-  bool pressed = __real_Machine_bootsel_pressed_q();
-  release_core1(held);
-  return pressed;
+  if (!core1_ready) {
+    holds += hold ? 1 : -1; /* no Ractor starts meanwhile */
+    return;
+  }
+  if (hold && holds++ == 0) multicore_lockout_start_blocking();
+  else if (!hold && --holds == 0) multicore_lockout_end_blocking();
 }
 
 /* ---- what core 1 writes ---- */
 
-int __real_mrb_hal_write(int fd, const void *buf, int n);
-int __real_mrb_hal_flush(int fd);
-
 /* Pieces of a byte for the descriptor, one for the length, and the text. Core 1 moves put, core 0 got. Core 0 writes them
- * out before it writes something itself, between two slices of the main VM's tasks, and while it waits for a Ractor. */
+ * out between two slices of the main VM's tasks, while it waits for a Ractor and when it takes what one sent. */
 #define OUT_BYTES 512 /* a power of 2 */
 #define PIECE_MAX 128
 #define OUT_PATIENCE_US 500000 /* as long as picorb_hal_write waits for the USB */
@@ -279,7 +237,7 @@ static void
 write_out(void)
 {
   static bool busy; /* core 0 may come here again from the radio's or the USB's code */
-  if (busy || __get_current_exception() != 0) return;
+  if (out_got == __atomic_load_n(&out_put, __ATOMIC_ACQUIRE) || busy || __get_current_exception() != 0) return;
   busy = true;
   uint32_t got = out_got;
   while (got != __atomic_load_n(&out_put, __ATOMIC_ACQUIRE)) {
@@ -289,7 +247,7 @@ write_out(void)
     __atomic_store_n(&out_got, got, __ATOMIC_RELEASE);
     __dsb();
     __sev();
-    __real_mrb_hal_write(fd, piece, n);
+    mrb_hal_write(fd, piece, n);
   }
   busy = false;
 }
@@ -313,11 +271,11 @@ put_piece(int fd, const uint8_t *text, int n)
 }
 
 int
-__wrap_mrb_hal_write(int fd, const void *buf, int n)
+ractor_hal_write(int fd, const void *buf, int n)
 {
   if (get_core_num() == 0) {
     write_out();
-    return __real_mrb_hal_write(fd, buf, n);
+    return mrb_hal_write(fd, buf, n);
   }
   int done = 0;
   while (done < n) {
@@ -326,14 +284,6 @@ __wrap_mrb_hal_write(int fd, const void *buf, int n)
     done += piece;
   }
   return done;
-}
-
-int
-__wrap_mrb_hal_flush(int fd)
-{
-  if (get_core_num() != 0) return 0;
-  write_out();
-  return __real_mrb_hal_flush(fd);
 }
 
 static void
@@ -345,7 +295,7 @@ main_service(mrb_state *mrb, void *ud)
 
 void ractor_hal_main_init(mrb_state *mrb) { picorb_scheduler_service_add(mrb, main_service, NULL); }
 
-void ractor_hal_report(const char *text, size_t len) { mrb_hal_write(2, text, (int)len); }
+void ractor_hal_report(const char *text, size_t len) { ractor_hal_write(2, text, (int)len); }
 
 /* ---- what waits for descriptors: there are none here, so only the bell ---- */
 

@@ -14,68 +14,37 @@ size_t ractor_hal_stack_used(void);
 int board_core(void) { return (int)get_core_num(); }
 uint32_t board_us(void) { return time_us_32(); }
 
-/* All allocation goes through these four. Counted as the heap itself counts: with the head of a block. */
-void *__real_est_malloc(ESTALLOC *est, unsigned int n);
-void *__real_est_calloc(ESTALLOC *est, unsigned int n, unsigned int size);
-void *__real_est_realloc(ESTALLOC *est, void *p, unsigned int n);
-void __real_est_free(ESTALLOC *est, void *p);
-static uint32_t used, most;
+/* The most that the heap had in use: looked at every 50 ms, and when somebody asks. What is there for less may be missed. */
+#define LOOK_US 50000
+static volatile uint32_t most;
 
 static uint32_t
-size_of(ESTALLOC *est, void *p)
+look(ESTALLOC_STAT *stat)
 {
-  return p ? est_usable_size(est, p) + 8 : 0;
+  picorb_heap_stat(stat);
+  if (stat->used > most) most = stat->used;
+  return stat->used;
 }
 
-static void
-count(uint32_t more, uint32_t less)
+static bool
+look_again(repeating_timer_t *timer)
 {
-  uint32_t now = __atomic_add_fetch(&used, more - less, __ATOMIC_RELAXED), seen = __atomic_load_n(&most, __ATOMIC_RELAXED);
-  while ((int32_t)(now - seen) > 0 && !__atomic_compare_exchange_n(&most, &seen, now, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
-}
-
-void *
-__wrap_est_malloc(ESTALLOC *est, unsigned int n)
-{
-  void *p = __real_est_malloc(est, n);
-  count(size_of(est, p), 0);
-  return p;
-}
-
-void *
-__wrap_est_calloc(ESTALLOC *est, unsigned int n, unsigned int size)
-{
-  void *p = __real_est_calloc(est, n, size);
-  count(size_of(est, p), 0);
-  return p;
-}
-
-void *
-__wrap_est_realloc(ESTALLOC *est, void *p, unsigned int n)
-{
-  uint32_t before = size_of(est, p);
-  void *q = __real_est_realloc(est, p, n);
-  if (q) count(size_of(est, q), before);
-  return q;
-}
-
-void
-__wrap_est_free(ESTALLOC *est, void *p)
-{
-  uint32_t before = size_of(est, p);
-  __real_est_free(est, p);
-  count(0, before);
+  (void)timer;
+  ESTALLOC_STAT stat;
+  look(&stat);
+  return true;
 }
 
 void
 board_ram(uint32_t ram[5])
 {
+  static repeating_timer_t timer;
+  static bool looks;
+  if (!looks) looks = add_repeating_timer_us(-LOOK_US, look_again, NULL, &timer);
   ESTALLOC_STAT stat;
-  picorb_heap_stat(&stat);
+  ram[1] = look(&stat);
   ram[0] = stat.total;
-  ram[1] = stat.used;
-  /* what the counter says may be off by the heads of the blocks: put right by what the heap says now */
-  ram[2] = most + (stat.used - used);
+  ram[2] = most;
   ram[3] = stat.max_free;
   ram[4] = (uint32_t)ractor_hal_stack_used();
 }

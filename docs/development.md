@@ -124,8 +124,9 @@ mruby marks its public functions with `MRB_API`. These are not among them. They 
 | `mrb_objspace_each_objects`, the field `frozen` of a class | The classes of a Ractor's VM are closed to changes | `src/vm.c`, `src/code.c` |
 | `mrb_irep_incref`, the fields of `RProc` and `REnv`, `mrb_attr_reader`, `mrb_attr_writer` | A block or a method is put together in another VM | `src/code.c` |
 | `mrb_const_missing`, `mrb_exc_backtrace`, `mrb_exc_raise_with_cause`, `mrb_presym_max` | Names and exceptions between VMs | `src/code.c`, `src/message.c`, `src/ractor.c` |
-| `mrb_task_across_c_boundary`, `mrb_task_q_insert`, `mrb_task_q_delete`, `mrb_task_disable_irq`, `mrb_task_enable_irq`, the fields of `mrb->task` | Ractors that share a VM take turns | `src/guest.c`, `src/ractor.c` |
+| `mrb_task_across_c_boundary`, `mrb_task_q_insert`, `mrb_task_q_delete`, `mrb_task_excl_enter`, `mrb_task_excl_exit`, the fields of `mrb->task` | Ractors that share a VM take turns | `src/guest.c`, `src/ractor.c` |
 | `mrb_hal_task_init`, `mrb_hal_task_final` | The timer of each VM | `ports/posix/hal.c` |
+| `mrb_task_excl_enter`, `mrb_task_enable_irq`, the fields of `mrb->task` and of the task that runs | The VM of the Ractors stays in its exclusion, and has a timer of its own on core 1 | `ports/rp2350/hal.c` |
 
 ## Moving to another version of the gems of others
 

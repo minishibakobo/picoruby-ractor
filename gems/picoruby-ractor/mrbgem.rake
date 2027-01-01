@@ -63,6 +63,9 @@ MRuby::Gem::Specification.new('picoruby-ractor') do |spec|
 
   post_user_config do
     settings = RactorCapabilities::Settings.of(build, @ractor_given || {})
+    if build.cc.defines.include?('PICORB_PLATFORM_RP2') && build.gems['picoruby-psg']
+      raise 'picoruby-ractor: picoruby-psg runs on core 1, where the Ractors run. Leave one of the two out of the build config'
+    end
     cc.defines << "RACTOR_VMS=#{settings.vms}" if settings.vms > 0
     cc.defines << 'RACTOR_VMS_BY_CORES' if settings.by_cores
     cc.defines << 'RACTOR_MOVES_CHECKED' if settings.moves_checked?

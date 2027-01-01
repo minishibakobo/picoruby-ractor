@@ -461,10 +461,10 @@ give_way(mrb_state *mrb, int64_t *until)
 #if defined(MRB_USE_TASK_SCHEDULER)
   if (!can_pass(mrb)) return false;
   bool ready = false;
-  mrb_task_disable_irq(); /* the timer moves tasks from one queue to the other */
+  mrb_task_excl_enter(mrb); /* the timer moves tasks from one queue to the other */
   for (mrb_task *t = mrb->task.queues[MRB_TASK_QUEUE_READY]; t && !ready; t = t->next) ready = t->status == MRB_TASK_STATUS_READY;
   bool waiting = mrb->task.queues[MRB_TASK_QUEUE_WAITING] != NULL;
-  mrb_task_enable_irq();
+  mrb_task_excl_exit(mrb);
   if (ready) {
     *until = 0;
     return true;
@@ -606,15 +606,64 @@ ractor_wait_at(mrb_state *mrb, ractor_cond *cond, ractor_mutex *mutex, int64_t u
   return false;
 }
 
+#if RACTOR_THREADS && defined(MRB_USE_TASK_SCHEDULER)
+/* With GC.scheduler_driven the scheduler collects garbage when it has nothing to run. The main Ractor that waits for
+ * another keeps it from that, so it takes the steps itself: what it has dropped may be the memory that others need.
+ * Not for every byte as the scheduler does: an answer that comes soon would wait for the step. */
+#define MAIN_BYTES_PER_ROUND (16 * 1024)
+
+static bool
+main_collect_due(mrb_state *mrb)
+{
+  if (!ractor_vm_now->main || !mrb_gc_scheduler_pending(mrb)) return false;
+  return mrb->gc.state != MRB_GC_STATE_ROOT || mrb->gc.gc_debt >= 0 || mrb->gc.malloc_increase >= MAIN_BYTES_PER_ROUND;
+}
+#endif
+
+/* ---- Ractor.pause: on a board nothing else may run while the flash is written ---- */
+
+static struct mrb_context *paused_by; /* the task of the main VM that is in the block */
+static int pauses;
+
+/* Ractor.__pause(true or false) */
+static mrb_value
+ractor_s_pause(mrb_state *mrb, mrb_value klass)
+{
+  (void)klass;
+  mrb_bool pause;
+  mrb_get_args(mrb, "b", &pause);
+  if (!ractor_vm_now->main) mrb_raise(mrb, ractor_error(mrb, "Error"), "only the main Ractor can pause the others");
+  if (pause && pauses > 0 && paused_by != mrb->c) mrb_raise(mrb, ractor_error(mrb, "Error"), "another task has paused the Ractors");
+  ractor_hal_hold(pause);
+  pauses += pause ? 1 : -1;
+  paused_by = pauses > 0 ? mrb->c : NULL;
+  return mrb_nil_value();
+}
+
 /* Waits for a while: until the cond, the deadline or the end of a tick. True: return AGAIN.
  * one, end: what is waited for, where it is one port or the end of one Ractor. */
 static bool
 wait_or_give_way(mrb_state *mrb, ractor_cond *cond, ractor_mutex *mutex, int64_t deadline, port *one, ractor *end)
 {
+  if (pauses > 0 && ractor_vm_now->main && mrb->c == paused_by) {
+    ractor_mutex_unlock(mutex);
+    mrb_value e = mrb_exc_new_lit(mrb, ractor_error(mrb, "Error"), "waits for ever: the Ractors are paused");
+    ractor_mutex_lock(mutex);
+    ractor_vm_now->signal_raised = mrb_obj_ptr(e); /* in the arena until ractor_again raises it */
+    return true;
+  }
 #if RACTOR_THREADS
   (void)one; (void)end;
   int64_t until = deadline;
   bool gave_way = give_way(mrb, &until);
+#if defined(MRB_USE_TASK_SCHEDULER)
+  if (until > 0 && main_collect_due(mrb)) {
+    ractor_mutex_unlock(mutex);
+    mrb_gc_step(mrb);
+    ractor_mutex_lock(mutex);
+    return false;
+  }
+#endif
   if (until > 0 && ractor_wait_at(mrb, cond, mutex, until)) gave_way = true;
   return gave_way;
 #else
@@ -1292,6 +1341,7 @@ mrb_picoruby_ractor_gem_init(mrb_state *mrb)
   mrb_define_class_method_id(mrb, r, MRB_SYM(current), ractor_s_current, MRB_ARGS_NONE());
   mrb_define_class_method_id(mrb, r, MRB_SYM(main), ractor_s_main, MRB_ARGS_NONE());
   mrb_define_class_method_id(mrb, r, MRB_SYM_Q(main), ractor_s_main_p, MRB_ARGS_NONE());
+  mrb_define_class_method_id(mrb, r, MRB_SYM(__pause), ractor_s_pause, MRB_ARGS_REQ(1));
   mrb_define_class_method_id(mrb, r, MRB_SYM(count), ractor_s_count, MRB_ARGS_NONE());
   mrb_define_class_method_id(mrb, r, MRB_SYM_Q(supports), ractor_s_supports_p, MRB_ARGS_REQ(1));
   mrb_define_class_method_id(mrb, r, MRB_SYM_Q(shareable), ractor_s_shareable_p, MRB_ARGS_REQ(1));

@@ -94,6 +94,8 @@ class Ractor
   # CRuby has no such class. There a Hash from Ractor.make_shareable does the
   # same.
   #
+  def self.pause: [T] () { () -> T } -> T
+
   class Table
     include Enumerable[untyped]
 

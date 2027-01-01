@@ -48,6 +48,11 @@ void ractor_hal_main_init(struct mrb_state *mrb);
 #define RACTOR_MAIN_INIT(mrb) ractor_hal_main_init(mrb)
 /* The most of its stack that core 1 has used. */
 size_t ractor_hal_stack_used(void);
+/* What a Ractor prints: core 0 writes it. */
+int ractor_hal_write(int fd, const void *buf, int n);
+/* Stops core 1 and lets it go on, for what makes the flash unreadable. From core 0, with no lock held. */
+#define RACTOR_HOLDS 1
+void ractor_hal_hold(bool hold);
 #else
 #error "picoruby-ractor: this platform has no port yet (see include/ractor_hal.h)"
 #endif
@@ -64,6 +69,9 @@ size_t ractor_hal_stack_used(void);
 #endif
 #endif
 
+#ifndef RACTOR_HOLDS
+#define ractor_hal_hold(hold) ((void)(hold))
+#endif
 #ifndef RACTOR_MAIN_INIT
 #define RACTOR_MAIN_INIT(mrb) ((void)0)
 #endif

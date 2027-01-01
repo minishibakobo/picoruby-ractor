@@ -12,6 +12,19 @@ ruby rp2350/firmware.rb ../picoruby
 
 It prints the path of the UF2. With `PICORUBY_RACT=../picoruby-ract`, the firmware has `go { }` too.
 
+## Writing to the flash
+
+The program itself is in the flash, and while somebody writes there, nobody can read it. So core 1 has to stand still while core 0 writes a file, and while it reads the BOOTSEL button. Your program says when:
+
+```ruby
+Ractor.pause { File.open("/home/log.txt", "a") { |f| f.puts line } }
+Ractor.pause { Machine.bootsel_pressed? }
+```
+
+**If you forget it, there is no exception.** Core 1 reads the flash at the wrong moment, and the board stops or goes on with wrong code. To raise an exception, this gem would have to put itself into the writing functions of PicoRuby, which it does not do. It is needed from the first `Ractor.new` on, also when no Ractor runs at that moment. The shell of R2P2 writes files too, so do not save with it while a program has Ractors.
+
+To wait for a Ractor inside the block raises `Ractor::Error`, as it could not answer.
+
 ## Check
 
 ```sh
@@ -23,9 +36,10 @@ The first command builds a firmware that has `check.rb` in place of the shell. T
 
 ## Things to watch out for
 
+- To leave RAM for Ractors, the build leaves out the gems of PicoRuby for sound, MIDI, keyboards, Bluetooth, screens, HTTP and MQTT, and a few more. Sockets, WebSockets and dRuby stay. The list is in `build_config.rb`; `RACTOR_LEAVE_OUT` is for a list of your own.
 - The VM of the Ractors, its stack (16 KB) and the objects in it come from the same RAM as the main VM. They are taken when the first Ractor starts, and stay.
-- Core 1 stops while core 0 erases or writes the flash, as the program itself is in the flash.
-- What a Ractor prints goes through core 0. If core 0 is busy in one C function for more than half a second, some of it can be lost.
-- picoruby-psg uses core 1 too. Starting it after the first Ractor stops the board with a panic; after it has started, no Ractor can start.
+- RAM is short, and what goes over to the Ractors takes some of it. When code in a Ractor calls a method by a name that you have also defined at the top level, such as `run`, that method goes over too, with all that it uses. Ract calls `run`. Names of your own, or methods in a class, avoid that.
+- What a Ractor prints goes through core 0. If core 0 is busy in one C function for more than half a second, some of it can be lost. Lines of the main Ractor and of the others can change places, but what a Ractor printed before it sent a message comes before what the main one prints after it got that message.
+- picoruby-psg uses core 1 too. A build config that has both stops with an error. If something else already runs on core 1, `Ractor.new` raises.
 - `Machine.sleep` together with Ractors has not been tried.
 - This is for the Arm cores of the RP2350, not for its RISC-V cores, and not for the RP2040.

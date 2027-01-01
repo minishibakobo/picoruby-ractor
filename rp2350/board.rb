@@ -2,7 +2,7 @@
 #   ruby board.rb FILE.uf2 [SHA-256]
 # 1. Waits for a board in BOOTSEL mode, 5 minutes at most   2. copies the file to it
 # 3. reads the USB serial ports that are new after that, 4 minutes at most, until the report is complete
-# What the board says is also written beside the UF2, in FILE.log. The exit status is 0 when the board says RESULT PASS.
+# What the board says is also written beside the UF2, in FILE.log. The exit status is 0 when the board says RESULT PASS and skipped nothing.
 require 'digest'
 require 'fileutils'
 
@@ -60,4 +60,5 @@ File.binwrite("#{uf2}.log", text.values.join("\n== another port\n"))
 abort "\nno complete report after 4 minutes. What came is in #{uf2}.log" unless report
 
 puts '', '', report
+abort 'something could not be checked on this board' if report.match?(/^SKIP /)
 exit report.match?(/^RESULT PASS$/)

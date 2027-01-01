@@ -2,11 +2,21 @@
 #   PICORB_BOARD   pico2_w or pico2
 #   PICORUBY_RACT  a checkout of picoruby-ract, to have `go { }` too
 #   RACTOR_CHECK   1: with the gem that the check needs
+#   RACTOR_LEAVE_OUT  the gems of PicoRuby's config to leave out, with spaces between them; empty: none
 board = ENV.fetch('PICORB_BOARD', 'pico2_w')
 name = "r2p2-picoruby-#{board}"
 load "#{MRUBY_ROOT}/build_config/#{name}.rb"
 
+# With all gems of PicoRuby's config, the main VM takes 278 of the 394 KB before a program runs, and the VM of the
+# Ractors about 100: what is left is too little. These are for sound, MIDI, keyboards, Bluetooth,
+# screens, HTTP, MQTT and the like.
+LEAVE_OUT = ENV.fetch('RACTOR_LEAVE_OUT', %w[
+  midibase midibase-looper midibase-mml psg uart-midi usb-cdc-midi keyboard keyboard_matrix usb-hid ble ble-uart
+  shinonome bdffont karmatic_arcade terminus rapicco vim vram benchmark logger jwt net-mqtt net-http uri
+].join(' ')).split.map { |gem| "picoruby-#{gem}" }
+
 MRuby::CrossBuild.new(name) do |conf|
+  conf.gems.reject! { |gem| LEAVE_OUT.include?(gem.name) }
   conf.gem gemdir: File.expand_path('../gems/picoruby-ractor', __dir__)
   conf.gem gemdir: File.expand_path(ENV['PICORUBY_RACT']) if ENV['PICORUBY_RACT']
   conf.gem gemdir: File.expand_path('check', __dir__) if ENV['RACTOR_CHECK'] == '1'

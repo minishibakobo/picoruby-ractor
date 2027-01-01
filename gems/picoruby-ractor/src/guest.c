@@ -379,11 +379,11 @@ next_task(struct host *h)
   if (h->computing == 0) h->debt = 0;
   if (h->debt < DEBT_US) return t;
   while (t->priority == URGENT) t = t->next;
-  mrb_task_disable_irq();
+  mrb_task_excl_enter(mrb);
   mrb_task_q_delete(mrb, t);
   t->priority = FIRST;
   mrb_task_q_insert(mrb, t);
-  mrb_task_enable_irq();
+  mrb_task_excl_exit(mrb);
   t->priority = COMPUTES;
   return t;
 }
