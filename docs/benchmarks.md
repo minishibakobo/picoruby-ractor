@@ -161,7 +161,7 @@ We did not measure members who come and go, or members who read slowly.
 
 ## Passing a large table
 
-A frozen table of 20,000 rows, as a Hash and as a [`Ractor::Table`](design.md#sharing-frozen-contents). Measured on January 1, 2027, on a virtual machine (Linux, aarch64) with 4 cores. Compare only within this table.
+A frozen table of 20,000 rows, as a Hash and as a [`Ractor::Table`](design.md#passing-large-data). Measured on January 1, 2027, on a virtual machine (Linux, aarch64) with 4 cores. Compare only within this table.
 
 | | Hash | `Ractor::Table` |
 |---|---|---|
