@@ -34,9 +34,18 @@ results = Hash.new do |h, klass|
   h[klass] = { 'tests' => 0, 'success_count' => 0, 'failures' => [], 'exceptions' => [], 'skipped' => [], 'crashes' => [] }
 end
 lock = Mutex.new
-# What the sanitizers say, also in a test that passes. Two places are known: the flags that ask a VM to let another task
-# run are written without a lock, by the timer of mruby-task and by src/guest.c in the same way.
-KNOWN = /data race .* in (mrb_tick|host_signal)$/
+# What the sanitizers say, also in a test that passes. Two functions are known to touch without a lock what the thread of
+# a VM uses: the timer of mruby-task, and host_signal of src/guest.c, which does the same. A race between any other two
+# is new.
+KNOWN = /\A(mrb_tick|host_signal)\z/
+def reports(out)
+  races = out.scan(/^WARNING: ThreadSanitizer: (.*?) \(pid.*?\n(.*?)^SUMMARY: \w+: (.*?)$/m).map do |kind, text, line|
+    sides = text.scan(/^  (?:Previous )?(?:\[failed|(?:atomic )?(?:write|read|Write|Read|Atomic write|Atomic read) of size).*?\n((?:    #\d+ .*\n)*)/).flatten
+    ours = sides.map { |stack| stack[/^    #\d+ (?!mem|pthread_|__)(\S+)/, 1] || '?' }
+    [kind == 'data race' && ours.any?(KNOWN), "#{line} | #{ours.join(' with ')}"]
+  end
+  races + out.scan(/^SUMMARY: (?:Address|UndefinedBehavior)Sanitizer: .*|^.*: runtime error: .*/).map { |line| [false, line] }
+end
 told = Hash.new { |h, line| h[line] = [] }
 
 Dir.mktmpdir do |dir|
@@ -73,7 +82,7 @@ Dir.mktmpdir do |dir|
         end
         r = out.force_encoding('UTF-8').scrub[/^RESULT (.*)$/, 1]&.then { |s| JSON.parse(s) rescue nil }
         lock.synchronize do
-          out.scan(/^SUMMARY: \w+Sanitizer: .*|^.*: runtime error: .*/) { |line| told[line.sub(/0x\h+/, '0x')] |= [name] }
+          reports(out).each { |known, line| told[[known, line.sub(/0x\h+/, '0x')]] |= [name] }
           sum = results[klass]
           if r && status != :hang && status.success?
             r.each { |key, value| sum[key] += value if sum.key?(key) }
@@ -87,5 +96,7 @@ Dir.mktmpdir do |dir|
   end.each(&:join)
 end
 code = report(results, web)
-told.sort.each { |line, names| puts "#{KNOWN.match?(line) ? 'known' : 'NEW'}: #{line} (#{names.size} tests, as #{names.first})" }
-exit told.keys.all?(KNOWN) ? code : 1
+told.sort_by { |(known, line), _| [known ? 0 : 1, line] }.each do |(known, line), names|
+  puts "#{known ? 'known' : 'NEW'}: #{line} (#{names.size} tests, as #{names.first})"
+end
+exit told.keys.all?(&:first) ? code : 1

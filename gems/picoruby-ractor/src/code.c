@@ -413,14 +413,19 @@ class_var_shareable_p(mrb_state *mrb, struct RClass *c, mrb_sym name)
 
 /* Looking through the code leaves many short strings. With GC.scheduler_driven nobody collects them before the whole
  * export is done: the VM takes page after page, and when there is no memory for one it raises, even if the collection
- * that it does then has freed enough. So this collects before they are many. */
-#define STRINGS_PER_COLLECTION 256
+ * that it does then has freed enough. So this collects before they are many: on a board a few pages of them, elsewhere
+ * as many as there are other objects, as the GC does by itself. */
+#if defined(PICORB_PLATFORM_RP2) || defined(PICORB_PLATFORM_ESP32)
+#define STRINGS_PER_COLLECTION(gc) 256
+#else
+#define STRINGS_PER_COLLECTION(gc) ((gc)->live_after_mark + 256)
+#endif
 
 static void
 collect_strings(mrb_state *mrb)
 {
   mrb_gc *gc = &mrb->gc;
-  if (!gc->auto_step && gc->live >= gc->live_after_mark + STRINGS_PER_COLLECTION) mrb_full_gc(mrb);
+  if (!gc->auto_step && gc->live >= gc->live_after_mark + STRINGS_PER_COLLECTION(gc)) mrb_full_gc(mrb);
 }
 
 static void
