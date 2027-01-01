@@ -154,4 +154,3 @@ This repository is under the [MIT License](LICENSE).
 
 A build also contains code by others, which is not in this repository. If you add `active-object` or `pipeline`, PicoRuby is built with [ractor-sharing](https://github.com/ko1/ractor-sharing) or [ractor-pipeline](https://github.com/ko1/ractor-pipeline), both by Koichi Sasada and both under the MIT License. The build downloads each of them together with its license.
 
-The two patches, in `patches/` (for mruby) and `esp32/` (for R2P2-ESP32), quote a few lines of the files that they change. Both of those projects are under the MIT License.

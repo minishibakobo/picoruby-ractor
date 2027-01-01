@@ -22,7 +22,7 @@ git clone https://github.com/picoruby/R2P2-ESP32 && cd R2P2-ESP32 && git checkou
 git submodule update --init --recursive --depth 1
 (cd components/picoruby-esp32/picoruby && git fetch --depth 1 origin bfe79ff14051f0820415361abd3821a69392cfed &&
   git checkout bfe79ff14051f0820415361abd3821a69392cfed && git submodule update --init --recursive --depth 1)
-git apply $R/esp32/R2P2-ESP32.patch
+sed -i '$ i\  eval(File.read("#{ENV["PICORUBY_RACTOR"]}/esp32/gems.rb"), binding)' components/picoruby-esp32/build_config/xtensa-esp-picoruby.rb   # your build config: one line before its last "end"
 # If you can reach components.espressif.com, you do not need the next three lines
 git clone --recursive --depth 1 -b v1.20.4 https://github.com/joltwallet/esp_littlefs components/littlefs
 echo 'dependencies: {}' > main/idf_component.yml
@@ -47,7 +47,7 @@ COMPAT_LIMIT=60 ruby $R/compat/compare.rb $R/compat/probes.rb /path/to/ruby-4.1.
 ```
 
 - `test/qemu.rb` starts the chip with your program as `/home/app.rb`, and waits for a mark at its end or for a crash. The first run is slow because it writes `/bin` and so on; later runs take about 2 seconds.
-- `R2P2-ESP32.patch` only adds the gems to `build_config/xtensa-esp-picoruby.rb`. Without `RACTOR_TESTS`, it adds `picoruby-ractor` alone.
+- `gems.rb` adds the gems to the build that the config describes. Without `RACTOR_TESTS`, it adds `picoruby-ractor` alone. In a build config of your own, one line does that: `conf.gem gemdir: "/path/to/picoruby-ractor/gems/picoruby-ractor"`.
 
 ## Before you put it on a chip
 
@@ -68,4 +68,4 @@ In addition, each VM uses 16 KB for the stack of its thread.
 - After you change a setting with an environment variable, delete `components/picoruby-esp32/picoruby/build/esp32-picoruby` before you build again.
 - If you enlarge the app partition in `partitions.csv`, the chip no longer starts. The place of the storage area is fixed inside picoruby-littlefs (PicoRuby `bfe79ff`).
 - One test, which uses `File.foreach`, does not pass. With the default (a VM for each Ractor), another one, which copies a large array to many Ractors, runs out of memory and does not pass either.
-- We have not tried a heap for each VM (`RACTOR_HEAP_BYTES`), a build with Wi-Fi, or a chip without PSRAM.
+- We have not tried a build with Wi-Fi, or a chip without PSRAM.

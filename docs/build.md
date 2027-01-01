@@ -8,7 +8,7 @@ The commands assume that you are in the PicoRuby working tree, with this reposit
 
 ## Settings
 
-In most cases you do not need to change anything. The settings decide things such as the number of VMs that Ractors live in (a VM is what runs the Ruby code) and how memory is divided. You write them in the build config like this.
+In most cases you do not need to change anything. The settings decide things such as the number of VMs that Ractors live in (a VM is what runs the Ruby code) and how moved objects are checked. You write them in the build config like this.
 
 ```ruby
 conf.gem(gemdir: "/path/to/picoruby-ractor/gems/picoruby-ractor") { |g| g.ractor vms: 4 }
@@ -17,8 +17,6 @@ conf.gem(gemdir: "/path/to/picoruby-ractor/gems/picoruby-ractor") { |g| g.ractor
 | Name | Environment variable | Meaning | If you leave it out |
 |---|---|---|---|
 | `vms:` | `RACTOR_VMS` | The number of VMs that Ractors live in, which is also how many computations run at the same time. The limit comes from the number of VMs that mruby-task can handle, and is 7 with the defaults of `bfe79ff`. `0` gives each Ractor its own, and `:cores` makes as many as there are usable cores | `:cores` on PCs and Linux, 1 on single-threaded wasm, 0 on wasm with threads and on microcontrollers |
-| `heap:` | `RACTOR_HEAP_BYTES` | The size in bytes of a heap for each VM. Needs `alloc_estalloc: true` of PicoRuby, and GNU ld or lld | One heap for everything |
-| `share:` | `RACTOR_SHARE=1` | `:frozen` shares frozen contents. 64 bits only, and you have to [patch mruby](design.md#sharing-frozen-contents) first | `:copy`: they are copied when passed |
 | `moved:` | `RACTOR_MOVED` | `:checked` or `:fast`: [how thoroughly](#checking-for-uses-after-a-move) uses after `move: true` are found | `:checked`: any reference that is left raises an exception |
 | `gems:` | | The names of more gems with C code that Ractors may use | |
 
@@ -55,17 +53,19 @@ port.send(lines[0], move: true)
 lines.join("\n")   # TypeError. With moved: :fast, you get an empty line
 ```
 
-For this, one more read of memory is needed each time the type of an object is looked up, also in code that does not use Ractors. With PicoRuby `bfe79ff` on 64-bit Linux, most of our programs changed by a few percent at most, and used the same amount of memory. With AOT (`conf.aot`) they were 7 to 12% slower ([numbers](benchmarks.md#the-cost-of-checking-for-uses-after-a-move)).
+What this costs depends on how the build stores values.
 
-If you use AOT and speed comes first, you can turn the check off. References in local variables still raise an exception.
+- `MRB_WORD_BOXING`, which PicoRuby's own configs for the host and for microcontrollers use: nothing. The type is in the object itself.
+- `MRB_NO_BOXING`: each message that moves something looks through the objects of the sender's VM once and corrects the references that are left. The more objects the VM has, the longer a move takes. Three kinds of references are not reached and may still look like an empty object: the keys of a Hash, the members of a Set, and the values of a Hash that has a key of a class other than String, Symbol, Integer, Float, `true`, `false` and `nil`.
+
+If a program with `MRB_NO_BOXING` moves often and has many objects, you can turn the check off. References in local variables still raise an exception.
 
 ```ruby
 conf.gem(gemdir: "/path/to/picoruby-ractor/gems/picoruby-ractor") { |g| g.ractor moved: :fast }
 ```
 
 - `Ractor.supports?(:checked_moves)` tells you which way your build was made.
-- The source of mruby is not changed. The build makes copies of two header files in its output directory and uses those. If this gem does not know your version of mruby, the build stops with an error.
-- The configs in this repository for 32 bits and wasm use `MRB_WORD_BOXING`, where the check costs nothing. `:fast` makes no difference there.
+- The configs in this repository for 32 bits and wasm use `MRB_WORD_BOXING`, where `:fast` makes no difference.
 
 ### To use less memory
 
@@ -75,7 +75,7 @@ On 64 bits you can also choose `MRB_WORD_BOXING`, which stores each value in 8 b
 conf.cc.defines << "MRB_INT64" << "MRB_WORD_BOXING"
 ```
 
-Under the same conditions, an array of integers took 30% less memory and Hashes took 19% less. In exchange, arithmetic with integers that do not fit in 63 bits took about 1.9 times as long, and programs with AOT took 20 to 32% longer. You cannot combine it with sharing frozen contents (`share: :frozen`).
+Under the same conditions, an array of integers took 30% less memory and Hashes took 19% less. In exchange, arithmetic with integers that do not fit in 63 bits took about 1.9 times as long, and programs with AOT took 20 to 32% longer.
 
 ## Add the other gems
 
@@ -109,7 +109,7 @@ RACTOR_WEB=1 RACTOR_TARGET=web MRUBY_CONFIG="$PWD/../picoruby-ractor/build_confi
 build/web/bin/picoruby server.rb
 ```
 
-In your own build config, pass this setting to the socket gem. It also links OpenSSL.
+In your own build config, this finds OpenSSL for the socket gem and links it. PicoRuby's socket gem itself is built as it is.
 
 ```ruby
 here = "/path/to/picoruby-ractor"
@@ -120,6 +120,10 @@ conf.gem gemdir: "#{here}/gems/picoruby-ractor-socket"
 ```
 
 If you use the web server picobrick, the one line for [picobrick-ractor](../examples/picobrick-ractor) sets up the sockets too.
+
+## PicoRuby and mruby stay as they are
+
+You add the gems to your build config, and that is all. No file, header or function of PicoRuby or mruby is patched, copied and changed, or replaced when linking. `test/untouched.rb` checks this for each build that the tests make.
 
 ## Use a gem with C code inside Ractors
 

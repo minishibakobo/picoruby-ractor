@@ -19,7 +19,7 @@ puts JSON.pretty_generate(
   schema: 1,
   target: "cruby-#{RUBY_VERSION[/\A\d+\.\d+/]}",
   engine: 'ruby',
-  settings: { vms: 0, heap: 0, share: :frozen, threads: true },
+  settings: { vms: 0, threads: true },
   features: Ractor::SUPPORTED_FEATURES.sort.to_h { |name| [name, true] },
   behaviours: each_parallel(RactorCapabilities::BEHAVIOURS) { |b| probe.outcome(b).first }.transform_keys(&:id),
   ractor_kb: 40, # one that waits, measured as for PicoRuby

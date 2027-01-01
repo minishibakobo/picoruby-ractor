@@ -27,7 +27,7 @@ Most of the time, `rake quality:test` is enough. It builds only what changed.
 | `src/guest.c`, sockets, the web server | `quality:settings`, `quality:tsan` |
 | `safe_gems` in `mrbgem.rake` | `quality:lint` |
 | Any C code | `quality:asan` |
-| `src/region.c`, `patches/mruby-shared-contents.patch` | `quality:share` (with `PICORUBY` set to a [patched](design.md#sharing-frozen-contents) PicoRuby) |
+| `src/table.c` | `quality:asan`, `quality:gc_stress`, `quality:tsan` |
 | `src/message.c`, `src/code.c`, and any C code that makes an object while it holds another new one | `quality:asan`, `quality:gc_stress` |
 | Anything that concerns wasm | `quality:wasm` |
 | Behavior that differs between platforms | `quality:lint` |
@@ -107,13 +107,29 @@ A platform needs functions for locks, waiting, threads, the clock, memory and a 
 
 ## Moving to another version of PicoRuby
 
-The tests find what changed. If the line with `mrb_type` is different, the build stops with an error, and `object_types.rb` has to be adapted. Run `quality:test`, `quality:settings`, `quality:lint`, `quality:compat` and `quality:wasm`, and update every `bfe79ff` in the documents, together with the examples and numbers that depend on it. For the gems in `safe_gems`, check that their C code has no new `static` state.
+The tests find what changed. Nothing of PicoRuby is changed, but some of what the gem uses is not in mruby's public interface. The list, with the reasons, is in [The parts of mruby that are not public](#the-parts-of-mruby-that-are-not-public). Run `quality:test`, `quality:settings`, `quality:lint`, `quality:compat` and `quality:wasm`, and update every `bfe79ff` in the documents, together with the examples and numbers that depend on it. For the gems in `safe_gems`, check that their C code has no new `static` state.
 
 For another version of picobrick, change the commit and the SHA-256 of the files in `examples/picobrick-ractor/mrbgem.rake`, and the commits in `build_config/`. If they do not match, the build stops.
 
+## The parts of mruby that are not public
+
+mruby marks its public functions with `MRB_API`. These are not among them. They are used as they are, never replaced, but a new version of mruby may change them.
+
+| What | Why | Where |
+|---|---|---|
+| `GENERATED_TMP_mrb_*_gem_init` and `_final`, which the build of mruby writes | The VM of a Ractor has only the gems that are safe there. The public way starts all of them | `mrbgem.rake`, `src/vm.c` |
+| The fields of `RString`, and the kind of String that reads the bytes of another one | The bytes of a long String go over without a copy | `src/message.c`, `src/table.c` |
+| `mrb_gc_free_str`, `mrb_gc_free_hash`, `mrb_gc_free_iv`, `mrb_ary_decref`, the fields of `RBasic` | What was moved becomes a `Ractor::MovedObject` | `src/share.c` |
+| `mrb_gc_each_live_object`, `mrb_obj_iv_set_force` | The references to it that are left, with `MRB_NO_BOXING` | `src/share.c` |
+| `mrb_objspace_each_objects`, the field `frozen` of a class | The classes of a Ractor's VM are closed to changes | `src/vm.c`, `src/code.c` |
+| `mrb_irep_incref`, the fields of `RProc` and `REnv`, `mrb_attr_reader`, `mrb_attr_writer` | A block or a method is put together in another VM | `src/code.c` |
+| `mrb_const_missing`, `mrb_exc_backtrace`, `mrb_exc_raise_with_cause`, `mrb_presym_max` | Names and exceptions between VMs | `src/code.c`, `src/message.c`, `src/ractor.c` |
+| `mrb_task_across_c_boundary`, `mrb_task_q_insert`, `mrb_task_q_delete`, `mrb_task_disable_irq`, `mrb_task_enable_irq`, the fields of `mrb->task` | Ractors that share a VM take turns | `src/guest.c`, `src/ractor.c` |
+| `mrb_hal_task_init`, `mrb_hal_task_final` | The timer of each VM | `ports/posix/hal.c` |
+
 ## Moving to another version of the gems of others
 
-`upstream/upstream.rb` has the repository and the commit of each gem that `active-object` and `pipeline` build in. The build compiles the files as they are. They ask for each other with `require_relative`, so `upstream/before.rb` turns that off while they load, and `upstream/after.rb` turns it on again.
+`upstream/upstream.rb` has the repository and the commit of each gem that `active-object` and `pipeline` build in. The build compiles the files as they are. They ask for each other with `require_relative`, so they run with an object of their own for `self`, which answers that (`upstream/upstream.c`).
 
 1. Change the commit in `upstream/upstream.rb`, and in the table in [Building](build.md#the-gems-that-a-build-downloads).
 2. See whether the gem has new files. The list of files, in the order in which they load, is in the `mrbgem.rake` of `active-object` or `pipeline`.
@@ -123,6 +139,6 @@ For another version of picobrick, change the commit and the SHA-256 of the files
 
 - A Ractor never leaves the VM that it started in, even if another VM is idle. If the heavy ones end up together, computations may not run at the same time.
 - When each request needs heavy computation and there are many, clients that keep sending get ahead, and others wait long.
-- `IO.select` inside a Ractor looks again every 2 ms when it waits for two or more. One Ractor that waits for many connections is slow.
+- `IO.select` inside a Ractor is that of mruby-io. While it waits, the other Ractors of its VM stand still.
 - The main VM looks at its sockets about every 4 ms when it is idle (the picoruby-socket of PicoRuby `bfe79ff`).
 - With 4,000 waiting connections, the number of requests per second was 20 to 30% lower than with 1,000 (three shared VMs).

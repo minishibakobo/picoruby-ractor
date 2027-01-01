@@ -97,7 +97,7 @@ The five columns on the right are the answers of the lint with the lists that co
 Ractor.new { Ractor.supports?(:socket) ? TCPSocket.new("127.0.0.1", 80) : nil }
 ```
 
-- Use the name of the gem without its `picoruby-` or `mruby-`, as in `:socket`. There are also `:thread`, `:file`, `:parallel` (whether computations run at the same time), `:frozen_sharing` and `:checked_moves` ([whether every use after a move raises](build.md#checking-for-uses-after-a-move)).
+- Use the name of the gem without its `picoruby-` or `mruby-`, as in `:socket`. There are also `:thread`, `:file`, `:parallel` (whether computations run at the same time), `:table` (`Ractor::Table`), `:frozen_sharing` and `:checked_moves` ([whether every use after a move raises](build.md#checking-for-uses-after-a-move)).
 - It answers whether something works inside a Ractor, not whether it works in the main one. For a name that it does not know, it answers `false`.
 - CRuby does not have this method. If your code also runs on CRuby, load `cruby/ractor_supports.rb`.
 - The lint understands `if`, `unless`, `?:`, `&&`, `||` and `return unless`. It understands `RUBY_ENGINE == "ruby"` in the same way.
