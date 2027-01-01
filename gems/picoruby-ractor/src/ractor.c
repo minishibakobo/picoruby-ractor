@@ -839,6 +839,7 @@ ractor_s_start(mrb_state *mrb, mrb_value klass)
     ractor_loaded_note(mrb);
   }
   ractor_message *m = ractor_message_build(mrb, false, start_write, &s);
+  ractor_export_end(mrb);
 
   ractor *r = ractor_alloc();
   if (r == NULL) {
@@ -964,6 +965,7 @@ ractor_s_isolate(mrb_state *mrb, mrb_value klass)
   struct isolate s = { mrb_proc_ptr(block), self };
   if (ractor_vm_now->main) ractor_export_begin();
   ractor_message *m = ractor_message_build(mrb, false, isolate_write, &s);
+  ractor_export_end(mrb);
   mrb_value v = ractor_message_read(mrb, m, isolate_read, NULL);
   ractor_message_free(m);
   if (lambda) mrb_proc_ptr(v)->flags |= MRB_PROC_STRICT;
