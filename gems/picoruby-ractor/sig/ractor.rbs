@@ -57,9 +57,9 @@ class Ractor
   # Whether a Ractor of this build, other than the main one, can use a gem or a
   # feature. A gem goes by its name without <code>picoruby-</code> or
   # <code>mruby-</code>. There are also <code>:thread</code>, <code>:file</code>,
-  # <code>:parallel</code> (Ractors run at the same time),
-  # <code>:frozen_sharing</code> and <code>:checked_moves</code>. A name that is
-  # not known is `false`.
+  # <code>:parallel</code> (Ractors run at the same time), <code>:table</code>
+  # (Ractor::Table), <code>:frozen_sharing</code> and <code>:checked_moves</code>.
+  # A name that is not known is `false`.
   #
   #     Ractor.new { Ractor.supports?(:socket) ? TCPSocket.new("127.0.0.1", 80) : nil }
   #
@@ -75,42 +75,153 @@ class Ractor
   #
   def close: () -> Port[untyped]
 
+  # <!-- rdoc-file=gems/picoruby-ractor/mrblib/ractor.rb -->
+  # A Hash or an Array that all Ractors read in one place. To send it costs the
+  # same however big it is, and many Ractors that hold it take the memory once.
+  #
+  #     PRICES = Ractor::Table.new({ "apple" => { "yen" => 120, "tags" => ["red"] } })
+  #     Ractor.new(PRICES) { |t| t["apple"]["yen"] }.value   # => 120
+  #
+  # Ractor::Table.new reads the object once and leaves it as it is; the table
+  # never changes. In it can be Hashes, Arrays, Strings, Symbols, Integers,
+  # Floats, `true`, `false` and `nil`, and as keys all of these but Hashes and
+  # Arrays. Anything else raises Ractor::Error.
+  #
+  # It is not a Hash: what is asked for becomes an object then, and a Hash or
+  # Array inside is a Ractor::Table again. #to_h and #to_a make ordinary ones of
+  # it, for a method that wants one.
+  #
+  # CRuby has no such class. There a Hash from Ractor.make_shareable does the
+  # same.
+  #
   class Table
     include Enumerable[untyped]
 
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor/mrblib/ractor.rb
+    #   - Ractor::Table.new(hash_or_array) -> table
+    # -->
+    # Makes a table of what the Hash or the Array has now. Raises Ractor::Error for
+    # an object that can not be in a table.
+    #
     def self.new: (Hash[untyped, untyped] | Array[untyped]) -> Table
 
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor/mrblib/ractor.rb
+    #   - table[key_or_index] -> object or nil
+    # -->
+    # What is under the key, or in an Array at the index, which counts from the end
+    # when it is negative. `nil` when there is nothing.
+    #
     def []: (untyped key) -> untyped
 
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor/mrblib/ractor.rb
+    #   - table.key?(key) -> true or false
+    # -->
+    # Whether the key, or in an Array the index, is there.
+    #
     def key?: (untyped key) -> bool
 
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor/mrblib/ractor.rb
+    #   - table.size -> integer
+    # -->
+    # The number of pairs or of elements. Also as `length`.
+    #
     def size: () -> Integer
 
+    # <!-- rdoc-file=gems/picoruby-ractor/mrblib/ractor.rb -->
+    # Whether it was made from a Hash, not an Array.
+    #
     def length: () -> Integer
 
     def hash?: () -> bool
 
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor/mrblib/ractor.rb
+    #   - table.fetch(key) -> object
+    #   - table.fetch(key, default) -> object
+    #   - table.fetch(key) { |key| ... } -> object
+    # -->
+    # As #[], but for a key that is not there it gives the default or what the block
+    # returns, and without them raises KeyError, or IndexError in an Array.
+    #
     def fetch: (untyped key) -> untyped
              | (untyped key, untyped default) -> untyped
              | [T] (untyped key) { (untyped key) -> T } -> (untyped | T)
 
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor/mrblib/ractor.rb
+    #   - table.dig(key, ...) -> object or nil
+    # -->
+    # Goes down one key after the other, and is `nil` as soon as one is not there.
+    #
     def dig: (untyped key, *untyped) -> untyped
 
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor/mrblib/ractor.rb
+    #   - table.each { |key, value| ... } -> table
+    #   - table.each { |element| ... } -> table
+    # -->
+    # Runs the block for each pair or element, in the order of the Hash or Array it
+    # was made from. Without a block, an Enumerator.
+    #
     def each: () { (untyped) -> void } -> self
             | () -> Enumerator[untyped, self]
 
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor/mrblib/ractor.rb
+    #   - table.keys -> array
+    # -->
+    # The keys, or the indexes of an Array.
+    #
     def keys: () -> Array[untyped]
 
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor/mrblib/ractor.rb
+    #   - table.values -> array
+    # -->
+    # The values, or the elements of an Array. A Hash or an Array among them is a
+    # Ractor::Table.
+    #
     def values: () -> Array[untyped]
 
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor/mrblib/ractor.rb
+    #   - table.empty? -> true or false
+    # -->
+    # Whether there is nothing in it.
+    #
     def empty?: () -> bool
 
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor/mrblib/ractor.rb
+    #   - table.to_h -> hash
+    # -->
+    # A Hash with ordinary objects all the way down, which the program can change.
+    #
     def to_h: () -> Hash[untyped, untyped]
 
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor/mrblib/ractor.rb
+    #   - table.to_a -> array
+    # -->
+    # An Array with ordinary objects all the way down. Of a Hash, its pairs.
+    #
     def to_a: () -> Array[untyped]
 
+    # <!--
+    #   rdoc-file=gems/picoruby-ractor/mrblib/ractor.rb
+    #   - table.inspect -> string
+    # -->
+    # All of it as text, which for a big table is long. Also as `to_s`.
+    #
     def inspect: () -> String
 
+    # <!-- rdoc-file=gems/picoruby-ractor/mrblib/ractor.rb -->
+    # The same as #inspect.
+    #
     def to_s: () -> String
   end
 end
