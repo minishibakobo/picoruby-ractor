@@ -392,10 +392,18 @@ ractor_mark_moved(mrb_state *mrb, mrb_value v)
  * have) there is nothing to do, and a move costs nothing for it. */
 #ifdef MRB_NO_BOXING
 
+/* A socket stays what it was, without its descriptor, and C code finds that out as with one that was closed. So to
+ * hand over a connection, which a server does for each, does not look through the VM. */
+bool
+ractor_moved_looks_empty_p(mrb_value v)
+{
+  return !mrb_immediate_p(v) && v.tt != MRB_TT_OBJECT && v.tt != MRB_TT_CDATA;
+}
+
 static bool
 stale_p(mrb_value v, struct RClass *moved)
 {
-  return !mrb_immediate_p(v) && v.tt != MRB_TT_OBJECT && mrb_basic_ptr(v)->c == moved;
+  return ractor_moved_looks_empty_p(v) && mrb_basic_ptr(v)->c == moved;
 }
 
 static void
@@ -487,6 +495,8 @@ correct_object(mrb_state *mrb, struct RBasic *o, void *ud)
   return MRB_EACH_OBJ_OK;
 }
 #endif
+#else
+bool ractor_moved_looks_empty_p(mrb_value v) { (void)v; return false; }
 #endif
 
 /* After the objects of a message were marked. With g.ractor moved: :fast only what the running frames hold is looked

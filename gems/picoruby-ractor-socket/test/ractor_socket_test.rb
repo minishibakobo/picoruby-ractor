@@ -41,6 +41,29 @@ class RactorSocketTest < Picotest::Test
     end
   end
 
+  # Also where an Array or an object holds it, and where C code gets it.
+  def test_a_reference_that_is_left_to_a_moved_socket_raises
+    with_server do |server, port|
+      s = TCPSocket.new("127.0.0.1", port)
+      kept = [server.accept]
+      held = { "io" => kept[0] }
+      r = Ractor.new { c = Ractor.receive; c.write("from there\n"); c.close }
+      r.send(kept[0], move: true)
+      assert_equal "from there\n", s.gets
+      assert_raise(Ractor::MovedError) { kept[0].gets }
+      assert_raise(Ractor::MovedError) { held["io"].write("x") }
+      told = begin
+        IO.select(kept, nil, nil, 0)
+        nil
+      rescue => e
+        e.class
+      end
+      assert_not_nil told
+      r.join
+      s.close
+    end
+  end
+
   def test_a_copy_is_refused_and_leaves_the_socket
     with_server do |server, port|
       s = TCPSocket.new("127.0.0.1", port)

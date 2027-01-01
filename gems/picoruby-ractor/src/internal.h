@@ -242,6 +242,7 @@ ractor_str_handover_p(struct RString *s)
   return !(s->flags & MRB_STR_TYPE_MASK) && s->as.heap.len >= 64;
 }
 void ractor_mark_moved(mrb_state *mrb, mrb_value v);
+bool ractor_moved_looks_empty_p(mrb_value v);
 void ractor_moved_from_references(mrb_state *mrb);
 const ractor_movable *ractor_movable_of(mrb_value v); /* NULL when v is not of such a kind */
 bool ractor_shareable_proc_p(mrb_state *mrb, mrb_value v);

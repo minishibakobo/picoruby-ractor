@@ -531,8 +531,12 @@ build(mrb_state *mrb, bool move, bool key, void (*body)(writer *, void *), void 
     RACTOR_OOM(mrb);
   }
   *m = (ractor_message){ w.p, w.len, w.refs, w.refs_n, w.again };
-  for (size_t i = 0; i < w.moved_n; i++) ractor_mark_moved(mrb, w.moved[i]);
-  if (w.moved_n > 0) ractor_moved_from_references(mrb);
+  bool looks = false; /* whether a reference that is left would be taken for an empty object */
+  for (size_t i = 0; i < w.moved_n; i++) {
+    ractor_mark_moved(mrb, w.moved[i]);
+    looks = looks || ractor_moved_looks_empty_p(w.moved[i]);
+  }
+  if (looks) ractor_moved_from_references(mrb);
   ractor_free(w.moved);
   return m;
 }
