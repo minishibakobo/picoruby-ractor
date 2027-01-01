@@ -12,4 +12,5 @@ app = lambda do |_request|
   [200, { "content-type" => "text/plain" }, "visitor #{count}\n"]
 end
 
-Picobrick::Server.new(app: app, port: (ARGV[0] || 8080).to_i).start
+server = Object.const_defined?(:PicobrickRactor) ? PicobrickRactor::Server : Picobrick::Server
+server.new(app: app, port: (ARGV[0] || 8080).to_i).start

@@ -150,7 +150,7 @@ rake</code></pre>
 <dl class="map">
 <div><dt>gems/picoruby-ractor-*/</dt><dd><code>sharing</code> has two layers, storage in C and Ruby above it. <code>socket</code> adds to an existing gem from outside, without changing it. <code>active-object</code> and <code>pipeline</code> have no Ruby source of their own</dd></div>
 <div><dt><a href="../upstream/upstream.rb">upstream/</a></dt><dd>Gets the gems of others that <code>active-object</code> and <code>pipeline</code> build in: <a href="https://github.com/ko1/ractor-sharing">ractor-sharing</a> and <a href="https://github.com/ko1/ractor-pipeline">ractor-pipeline</a></dd></div>
-<div><dt>examples/</dt><dd>Examples for users. <code>picobrick-ractor/</code> is an mrbgem that reopens the classes of picobrick. The <code>web</code> build of <code>quality:settings</code> runs its tests</dd></div>
+<div><dt>examples/</dt><dd>Examples for users. <code>picobrick-ractor/</code> is an mrbgem with a server that inherits from the one of picobrick. The <code>web</code> build of <code>quality:settings</code> runs its tests</dd></div>
 <div><dt>build_config/</dt><dd><code>host.rb</code> is the everyday build. <code>targets/</code> has examples that use no environment variables, and configs that only make lists</dd></div>
 <div><dt>test/</dt><dd>Tools that run the tests, and tools that compare the descriptions, types and lists with the real thing. The tests of a gem are in its own <code>test/</code></dd></div>
 <div><dt>compat/, cruby/</dt><dd>Tools that run the same programs on CRuby and compare, and <code>Ractor.supports?</code> for CRuby</dd></div>

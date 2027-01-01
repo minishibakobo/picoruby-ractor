@@ -21,7 +21,7 @@ class PicobrickRactorTest < Picotest::Test
 
   def with_server(app, &block)
     port = free_port
-    serving(Picobrick::Server.new(app: app, port: port), port, &block)
+    serving(PicobrickRactor::Server.new(app: app, port: port), port, &block)
   end
 
   def get(socket, path, headers = "")
@@ -94,6 +94,14 @@ class PicobrickRactorTest < Picotest::Test
     end
   end
 
+  def test_the_server_of_picobrick_stays_as_it_is
+    port = free_port
+    server = Picobrick::Server.new(app: program { ->(_) { [200, {}, Ractor.main?.to_s] } }, port: port)
+    serving(server, port) { assert_equal "true", ask(port) }
+    assert_equal PicobrickRactor::Handler, Rackup::Handler.get("picobrick-ractor")
+    assert_equal Rackup::Handler::Picobrick, Rackup::Handler.get("picobrick")
+  end
+
   def test_an_error_in_the_app_is_a_500
     with_server(program { ->(r) { raise "no" if r.path == "/x"; [200, {}, "ok"] } }) do |port|
       s = TCPSocket.new("127.0.0.1", port)
@@ -105,7 +113,7 @@ class PicobrickRactorTest < Picotest::Test
 
   def test_starts_again_on_the_port
     port = free_port
-    server = Picobrick::Server.new(app: program { ->(_) { [200, {}, "ok"] } }, port: port)
+    server = PicobrickRactor::Server.new(app: program { ->(_) { [200, {}, "ok"] } }, port: port)
     2.times { serving(server, port) { assert_equal "ok", ask(port) } }
     assert_equal :stopped, server.status
   end
@@ -152,12 +160,12 @@ class PicobrickRactorTest < Picotest::Test
   def rack(app)
     port = free_port
     server = nil
-    Task.new { Rackup::Handler::Picobrick.run(app, Port: port) { |s| server = s } }
+    Task.new { PicobrickRactor::Handler.run(app, Port: port) { |s| server = s } }
     sleep 0.01 until server
     sleep 0.01 until server.running?
     yield port
   ensure
-    Rackup::Handler::Picobrick.shutdown
+    PicobrickRactor::Handler.shutdown
     sleep 0.01 until server.status == :stopped
   end
 

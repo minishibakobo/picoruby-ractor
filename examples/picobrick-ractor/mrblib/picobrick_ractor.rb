@@ -1,43 +1,34 @@
-# Opens Picobrick::Server: who accepts is a Ractor, and it starts one more for each connection. Reading a request, writing
-# a response and keeping a connection alive stay picobrick's own code, and a program stays as it was written for picobrick.
+# PicobrickRactor::Server is a Picobrick::Server that gives each connection a Ractor instead of a Task. Reading a request,
+# writing a response and keeping a connection alive are picobrick's own code. Picobrick::Server itself stays as it is.
 #
 # Why a Ractor accepts: whenever the main one starts a Ractor, it reads all the code that this one reaches anew, for it may
 # have changed. Another Ractor can not change classes, and does it once.
-module Picobrick
-  # picobrick leaves these open to changes, and then only the main Ractor may read them
-  Ractor.make_shareable(REASONS)
-  Ractor.make_shareable(VERSION)
-  Ractor.make_shareable(Response::OWN_HEADERS)
+module PicobrickRactor
+  class Server < ::Picobrick::Server
+    # With PicoRuby's own number, 5, the kernel turns away most of those who come at the same time, and they try again
+    # after a second.
+    BACKLOG = 1024
 
-  class Server
-    # picobrick's start asks for a TCPServer, by this name. With PicoRuby's own number, 5, the kernel turns away most of
-    # those who come at the same time, and they try again after a second.
-    module TCPServer # :nodoc:
-      def self.new(host, port) = ::TCPServer.new(host, port, 1024)
-    end
-
-    alias accept_loop_with_tasks accept_loop
-
-    # In the Task that picobrick's start makes and waits for
-    def accept_loop
+    def start
       begin
-        app = Picobrick.app_for_ractors(@app)
+        app = PicobrickRactor.app_for_ractors(@app)
       rescue StandardError => e
         $stderr.puts "picobrick: a Task for each connection, not a Ractor: #{e.message}"
-        return accept_loop_with_tasks
+        return super
       end
-      listener = @listener
-      return unless running? && listener
-
-      @listener = nil # it moves, and a server goes to a Ractor as a copy
-      server = dup
+      PicobrickRactor.share_constants
+      listener = TCPServer.new(@host, @port, BACKLOG)
+      server = dup # a server goes to a Ractor as a copy
       server.instance_variable_set(:@app, app)
+      @status = server.instance_variable_set(:@status, :running)
       acceptor = Ractor.new(server) { |copy| copy.accept_with_ractors(Ractor.receive) }
       acceptor.send(listener, move: true)
       sleep_ms ACCEPT_POLL_MS while running? && acceptor.alive?
       acceptor << :stop if acceptor.alive?
       acceptor.join
-    rescue Ractor::RemoteError => e # the Task that picobrick made would end without a word
+      @status = :stopped
+    rescue Ractor::RemoteError => e
+      @status = :stopped
       $stderr.puts "picobrick: stopped: #{e.cause.class}: #{e.cause.message}"
     end
 
@@ -60,6 +51,24 @@ module Picobrick
     end
   end
 
+  # The same for a Rack app. Rackup::Handler.get("picobrick-ractor") finds it.
+  class Handler < ::Rackup::Handler::Picobrick
+    def self.run(app, **options)
+      port = (options[:Port] || 8080).to_i
+      server = Server.new(app: new(app, port), host: (options[:Host] || "127.0.0.1").to_s, port: port)
+      RUNNING[:server] = server
+      yield server if block_given?
+      server.start
+    end
+  end
+
+  # picobrick leaves these open to changes, and then only the main Ractor may read them
+  def self.share_constants
+    Ractor.make_shareable(::Picobrick::REASONS)
+    Ractor.make_shareable(::Picobrick::VERSION)
+    Ractor.make_shareable(::Picobrick::Response::OWN_HEADERS)
+  end
+
   # The app as the Ractors get it. Each has a copy, so what the program may still change must not go: that raises,
   # and the server stays with Tasks, where all see the same objects.
   def self.app_for_ractors(app)
@@ -70,7 +79,7 @@ module Picobrick
       return app.lambda? ? Ractor.shareable_lambda(self: receiver, &app) : Ractor.shareable_proc(self: receiver, &app)
     end
     copy = app.dup
-    if app.is_a?(Rackup::Handler::Picobrick) # nothing changes its variables
+    if app.is_a?(Handler) # nothing changes its variables
       copy.instance_variable_set(:@app, app_for_ractors(app.instance_variable_get(:@app)))
     elsif !app.instance_variables.empty?
       raise Ractor::IsolationError, "#{app} has #{app.instance_variables.join(", ")}, which may change"
@@ -81,3 +90,5 @@ module Picobrick
     copy
   end
 end
+
+Rackup::Handler.register("picobrick-ractor", PicobrickRactor::Handler)

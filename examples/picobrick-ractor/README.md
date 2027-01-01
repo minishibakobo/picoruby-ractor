@@ -1,8 +1,8 @@
-# picobrick-ractor: a faster web server, with no change to your app
+# picobrick-ractor: a faster web server, with one word changed in your app
 
 > **For** people who run a web server on PicoRuby, and for those who want to see in a working program what Ractors are good for
 
-[picobrick](https://github.com/minishibakobo/picobrick) is a small web server written in PicoRuby. Add the mrbgem in this directory (`picoruby-picobrick-ractor`) to your build with one line, and the same app runs with one Ractor for each connection. Neither the source of picobrick nor that of your app changes.
+[picobrick](https://github.com/minishibakobo/picobrick) is a small web server written in PicoRuby. Add the mrbgem in this directory (`picoruby-picobrick-ractor`) to your build with one line and use `PicobrickRactor::Server` in place of `Picobrick::Server`: the same app then runs with one Ractor for each connection. Picobrick itself does not change.
 
 | Requests per second, 32 connections kept open | picobrick alone | With this gem |
 |---|---|---|
@@ -20,11 +20,21 @@ conf.gem github: 'minishibakobo/picobrick', path: 'mrbgems/picobrick-bin', check
 conf.gem gemdir: "/path/to/picoruby-ractor/examples/picobrick-ractor"   # the line to add
 ```
 
-It works however you start the server: with `Picobrick::Server`, with the Rack handler (`Rackup::Handler::Picobrick`) or with the `picobrick` command. This one line also brings the gems for Ractors and sockets. The build needs the development files of OpenSSL (`libssl-dev` on Ubuntu).
+Then change the name of the server in your app.
+
+| Before | After |
+|---|---|
+| `Picobrick::Server.new(app: app)` | `PicobrickRactor::Server.new(app: app)` |
+| `Rackup::Handler::Picobrick.run(app)` | `PicobrickRactor::Handler.run(app)` |
+| `Rackup::Handler.pick("picobrick")` | `Rackup::Handler.pick("picobrick-ractor")` |
+
+The old names keep working as picobrick alone. So does the `picobrick` command, which always uses its own server: for a Ractor for each connection, start your Rack app from a Ruby file like [rack.rb](rack.rb).
+
+This one line also brings the gems for Ractors and sockets. The build needs the development files of OpenSSL (`libssl-dev` on Ubuntu).
 
 We recommend `conf.picoruby(alloc_estalloc: false)` in place of a plain `conf.picoruby`. Without it, in PicoRuby `bfe79ff`, all Ractors compete for a single heap of a fixed size.
 
-We checked 64-bit Linux with PicoRuby `bfe79ff` and picobrick `e048f5d` (0.2.0). If the files that this gem reopens are different in your picobrick, the build stops with an error, so that nothing breaks silently.
+We checked 64-bit Linux with PicoRuby `bfe79ff` and picobrick `e048f5d` (0.2.0). If the files that this gem builds on are different in your picobrick, the build stops with an error, so that nothing breaks silently.
 
 ## Run the examples
 
@@ -49,7 +59,7 @@ Build with `RACTOR_WEB=tasks RACTOR_TARGET=web-tasks` to get picobrick without t
 | File | What it is |
 |---|---|
 | [app.rb](app.rb) | An app for `Picobrick::Server` |
-| [config.ru](config.ru) | A Rack app. Run it with `picobrick -p 8080 config.ru` |
+| [rack.rb](rack.rb) | A Rack app |
 | [visits.rb](visits.rb) | All connections add to one counter |
 | [watch.rb](watch.rb) | Measures the wait for a response next to heavy work |
 
@@ -60,7 +70,7 @@ Ractors cannot share anything that may change later. If your app uses such a thi
 ```ruby
 visits = 0
 app = ->(request) { visits += 1; [200, {}, "#{visits}\n"] }
-Picobrick::Server.new(app: app).start
+PicobrickRactor::Server.new(app: app).start
 # picobrick: a Task for each connection, not a Ractor: cannot make a shareable Proc because the outer variable 'visits' may be reassigned.
 ```
 
@@ -93,7 +103,7 @@ December 31, 2026, on a Linux (x86_64) virtual machine with 4 cores and PicoRuby
 | Requests per second | picobrick alone | With this gem |
 |---|---|---|
 | Short response, 32 connections | 14,656 (13,885–15,314) | 66,571 (55,281–69,167) |
-| Same, as a Rack app (`config.ru`) | 10,912 (10,681–11,137) | 38,006 (33,807–43,559) |
+| Same, as a Rack app (`rack.rb`) | 10,912 (10,681–11,137) | 38,006 (33,807–43,559) |
 | Response built as JSON, 32 connections | 2,946 (2,900–3,003) | 7,959 (6,775–9,071) |
 | Short response, a new connection for each request, 16 clients | 340 (335–341) | 14,477 (14,165–15,515) |
 | Short response, a single connection | 401 (369–468) | 15,665 (15,524–16,098) |
@@ -122,15 +132,15 @@ December 31, 2026, on a Linux (x86_64) virtual machine with 4 cores and PicoRuby
 
 To measure again, use `rake speed:picobrick`.
 
-## What it reopens
+## How it works
 
-Only [mrblib/picobrick_ractor.rb](mrblib/picobrick_ractor.rb) does this. It replaces `Picobrick::Server#accept_loop`.
+[mrblib/picobrick_ractor.rb](mrblib/picobrick_ractor.rb) has a class that inherits from `Picobrick::Server`, with a `start` of its own.
 
-1. It turns the app into something that can go to other Ractors. If it cannot, it calls the original `accept_loop`
+1. It turns the app into something that can go to other Ractors. If it cannot, it calls the `start` of picobrick
 2. It creates one Ractor that listens, and passes it the socket with `move: true`
 3. For each connection, that Ractor creates a new Ractor and passes it the connection. The `serve` of picobrick does the reading and writing
 
-It also raises the number of connections that can wait to be accepted from 5 to 1,024, and freezes the constants of picobrick.
+It also raises the number of connections that can wait to be accepted from 5 to 1,024, and when it starts, it freezes three constants of picobrick, for a Ractor can read only what is frozen.
 
 ## Limits
 

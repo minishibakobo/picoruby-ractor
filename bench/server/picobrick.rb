@@ -17,25 +17,25 @@ OWN = {
     require "ractor-sharing"
     hits = Ractor::TVar.new(0)
     app = ->(_) { [200, {}, Ractor.atomically { hits.value += 1 }.to_s] }
-    Picobrick::Server.new(app: app, port: ARGV[0].to_i).start
+    (Object.const_defined?(:PicobrickRactor) ? PicobrickRactor::Server : Picobrick::Server).new(app: app, port: ARGV[0].to_i).start
   RUBY
   'table.rb' => <<~RUBY, # a table in an outer variable: it goes to the Ractor of each connection
     require "picobrick"
     table = Ractor.make_shareable((1..2000).to_h { |i| [i, "name " + i.to_s] })
     app = ->(_) { [200, {}, table[7]] }
-    Picobrick::Server.new(app: app, port: ARGV[0].to_i).start
+    (Object.const_defined?(:PicobrickRactor) ? PicobrickRactor::Server : Picobrick::Server).new(app: app, port: ARGV[0].to_i).start
   RUBY
   'constant.rb' => <<~RUBY # the same table in a constant
     require "picobrick"
     TABLE = Ractor.make_shareable((1..2000).to_h { |i| [i, "name " + i.to_s] })
     app = ->(_) { [200, {}, TABLE[7]] }
-    Picobrick::Server.new(app: app, port: ARGV[0].to_i).start
+    (Object.const_defined?(:PicobrickRactor) ? PicobrickRactor::Server : Picobrick::Server).new(app: app, port: ARGV[0].to_i).start
   RUBY
 }.freeze
 OWN.each { |name, code| File.write("#{DIR}/#{name}", code) }
 
 def serve(bin, file, port, cores)
-  command = file == 'config.ru' ? ["#{File.dirname(bin)}/picobrick", '-p', port.to_s, "#{EXAMPLE}/#{file}"] : [bin, "#{OWN[file] ? DIR : EXAMPLE}/#{file}", port.to_s]
+  command = [bin, "#{OWN[file] ? DIR : EXAMPLE}/#{file}", port.to_s]
   pid = spawn('taskset', '-c', cores, *command, %i[out err] => "#{DIR}/log")
   tries = 0
   begin
@@ -65,7 +65,7 @@ end
 # name, file, path, connections, a connection for each request?, cores
 RATES = [
   ['Short response, 32 connections', 'app.rb', '/', 32, false, '0-2'],
-  ['Same, as a Rack app (`config.ru`)', 'config.ru', '/', 32, false, '0-2'],
+  ['Same, as a Rack app (`rack.rb`)', 'rack.rb', '/', 32, false, '0-2'],
   ['Response built as JSON, 32 connections', 'app.rb', '/report', 32, false, '0-2'],
   ['Short response, a new connection for each request, 16 clients', 'app.rb', '/', 16, true, '0-2'],
   ['Short response, a single connection', 'app.rb', '/', 1, false, '0-2'],

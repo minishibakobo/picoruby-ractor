@@ -43,7 +43,7 @@ There is also a class named `Thread`, but it is a Task inside. It does not make 
 
 ## Building a server
 
-For a web server, [picobrick-ractor](../examples/picobrick-ractor) is an example. It gives the picobrick server one Ractor for each connection, and your app stays as it is.
+For a web server, [picobrick-ractor](../examples/picobrick-ractor) is an example. Its server inherits from the one of picobrick and gives each connection a Ractor. In your app, only the name of the server changes.
 
 If you write a server yourself, these properties of the gem matter.
 

@@ -1,4 +1,4 @@
-# A Web server as one writes it for picobrick: nothing in here is about Ractors.
+# A Web server as one writes it for picobrick. Only the class of the server, in the last lines, is about Ractors.
 #   picoruby app.rb [PORT]
 #
 #   /          answers at once
@@ -20,4 +20,6 @@ app = lambda do |request|
   end
 end
 
-Picobrick::Server.new(app: app, port: (ARGV[0] || 8080).to_i).start
+# In a build without this gem it is Picobrick::Server, to compare the two
+server = Object.const_defined?(:PicobrickRactor) ? PicobrickRactor::Server : Picobrick::Server
+server.new(app: app, port: (ARGV[0] || 8080).to_i).start
