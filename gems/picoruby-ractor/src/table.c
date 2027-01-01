@@ -41,6 +41,8 @@ ractor_bytes_of(mrb_state *mrb, mrb_value str)
     ractor_shared *there = ractor_shared_ptr(holder);
     /* a part of one goes as a copy */
     if (there && there->type == &bytes_type && ((struct bytes *)there)->ptr == RSTR_PTR(s) && ((struct bytes *)there)->len == RSTR_LEN(s)) {
+      /* it goes again: see once whether its bytes are all ASCII, or each Ractor that gets it has to read all of them */
+      mrb_str_valid_encoding_p(mrb, str);
       return there;
     }
   }

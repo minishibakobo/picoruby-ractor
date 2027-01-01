@@ -286,13 +286,13 @@ static void
 w_string(writer *w, mrb_value v, uint8_t frozen)
 {
   struct RString *s = mrb_str_ptr(v);
-  ractor_shared *bytes;
+  ractor_shared *bytes = frozen ? ractor_bytes_of(w->mrb, v) : NULL; /* may find out more for the flags */
   uint32_t flags = s->flags & (w->key ? MRB_STR_ENCODING_MASK : MRB_STR_CODERANGE_MASK | MRB_STR_ENCODING_MASK);
   if (w->move && !frozen && ractor_str_handover_p(s)) {
     w_u8(w, T_STR_MOVED);
     w_u32(w, w_ref(w, (struct ref){ .str = s->as.heap.ptr, .len = s->as.heap.len, .capa = s->as.heap.aux.capa }));
   }
-  else if (frozen && (bytes = ractor_bytes_of(w->mrb, v))) {
+  else if (bytes) {
     ractor_shared_retain(bytes);
     w_u8(w, T_STR_SHARED | frozen);
     w_u32(w, w_ref(w, (struct ref){ .shared = bytes }));
