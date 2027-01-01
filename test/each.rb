@@ -37,12 +37,12 @@ lock = Mutex.new
 # What the sanitizers say, also in a test that passes. Two functions are known to touch without a lock what the thread of
 # a VM uses: the timer of mruby-task, and host_signal of src/guest.c, which does the same. A race between any other two
 # is new.
-KNOWN = /\A(mrb_tick|host_signal)\z/
+KNOWN = /^    #\d+ (mrb_tick|host_signal) /
 def reports(out)
   races = out.scan(/^WARNING: ThreadSanitizer: (.*?) \(pid.*?\n(.*?)^SUMMARY: \w+: (.*?)$/m).map do |kind, text, line|
     sides = text.scan(/^  (?:Previous )?(?:\[failed|(?:atomic )?(?:write|read|Write|Read|Atomic write|Atomic read) of size).*?\n((?:    #\d+ .*\n)*)/).flatten
     ours = sides.map { |stack| stack[/^    #\d+ (?!mem|pthread_|__)(\S+)/, 1] || '?' }
-    [kind == 'data race' && ours.any?(KNOWN), "#{line} | #{ours.join(' with ')}"]
+    [kind == 'data race' && sides.any?(KNOWN), "#{line} | #{ours.join(' with ')}"]
   end
   races + out.scan(/^SUMMARY: (?:Address|UndefinedBehavior)Sanitizer: .*|^.*: runtime error: .*/).map { |line| [false, line] }
 end

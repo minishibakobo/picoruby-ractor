@@ -43,7 +43,7 @@ The tests end with the number that passed, and the number that were skipped, wit
 
 A test that cannot run on a platform skips itself with `skip "reason"`. A test that ends without checking anything counts as failed. The tests for sockets and the web server run only in the builds that have them (`web` and `tsan`). Other builds print one line that says so.
 
-With `quality:tsan`, only the reports about `host_signal` in `src/guest.c` are left. It is a flag that asks a computing VM to let others run, and it is written the same way as the timer of mruby-task.
+`quality:tsan` counts what ThreadSanitizer says in every test, also in those that pass, and fails when it is new. Known are the races of two functions that touch the tasks of a VM from another thread: `mrb_tick`, the timer of mruby-task, whose flags and queue the VM reads without a lock, and `host_signal` in `src/guest.c`, which sets the same flag in the same way to ask a computing VM to let others run.
 
 `quality:gc_stress` finds objects that are not protected from the GC. It runs a full GC at every allocation. The `bits32` build of `quality:settings`, with its small heap, finds them faster if the GC happens to run in the right place, but it misses those that break only while memory grows. What `bits32` is for is the behavior when memory runs out.
 
