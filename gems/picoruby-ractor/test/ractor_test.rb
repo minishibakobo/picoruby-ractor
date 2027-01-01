@@ -511,8 +511,13 @@ class RactorTest < Picotest::Test
     end.value
     assert_equal [Errno::EXDEV, Errno::EDOM, NameError, Errno::ERANGE], [raised.class, made, named, nested]
     assert_equal Errno::EXDEV::Errno, raised.errno
-    open = Ractor.new { [Errno, Errno::EXDEV, SystemCallError, StandardError, Comparable].reject(&:frozen?) }.value
-    assert_equal [], open
+    # where RAM is short, mruby-errno makes them when they are asked for, and Errno itself is open
+    closed = [SystemCallError, StandardError, Comparable]
+    closed += [Errno, Errno::EXDEV] unless ENV["RACTOR_ERRNO"] == "open"
+    assert_equal [], Ractor.new(closed) { |classes| classes.reject(&:frozen?) }.value
+    # a class that comes from the main Ractor does not shut it
+    made = Array.new(8) { Ractor.new(Errno::EPIPE) { |c| [c, Errno::ENOTEMPTY] } }.map(&:value)
+    assert_equal [[Errno::EPIPE, Errno::ENOTEMPTY]] * 8, made
   end
 
   def test_a_file_that_is_not_there_in_a_ractor

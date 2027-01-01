@@ -148,6 +148,7 @@ typedef struct ractor_vm {
   struct RClass **to_export;  /* those that the class which is being exported has led to (code.c) */
   size_t to_export_n, to_export_cap;
   bool exporting;
+  struct RClass *open;           /* Errno, where RACTOR_ERRNO_OPEN */
   struct RObject *signal_raised; /* for ractor_again to raise */
   bool main;
 } ractor_vm;
@@ -220,6 +221,13 @@ mrb_value ractor_const_missing(mrb_state *mrb, mrb_value mod);
 /* The classes known from now on are read again from this VM. */
 void ractor_export_begin(void);
 char *ractor_class_path(mrb_state *mrb, struct RClass *c); /* its name between VMs; ractor_free it */
+
+/* Closes a class to the code that runs in a Ractor's VM, after this gem has changed it. */
+static inline void
+ractor_class_shut(struct RClass *c)
+{
+  c->frozen = !ractor_vm_now->main && c != ractor_vm_now->open;
+}
 
 /* share.c */
 /* Whether a move hands over the string's buffer instead of copying it: a buffer that is its alone. */

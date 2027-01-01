@@ -13,18 +13,28 @@ RACTOR_THREAD_LOCAL ractor_vm *ractor_vm_now;
 static ractor_vm main_vm;
 
 /* mruby-errno makes the class of an error when it is first asked for. In a VM whose classes are closed to changes that
- * would be too late: so all of them are made now. */
+ * would be too late: so all of them are made now. They take about 30 KB, which a board has not to spare: with
+ * RACTOR_ERRNO_OPEN the module stays open instead, and a program can change it in a Ractor. */
+#if !defined(RACTOR_ERRNO_OPEN) && !defined(RACTOR_ERRNO_ALL) && (defined(PICORB_PLATFORM_RP2) || defined(PICORB_PLATFORM_ESP32))
+#define RACTOR_ERRNO_OPEN 1
+#endif
+
 static void
 errno_all(mrb_state *mrb)
 {
   mrb_value top = mrb_obj_value(mrb->object_class);
   if (!mrb_const_defined_at(mrb, top, MRB_SYM(Errno))) return;
-  mrb_value errno_module = mrb_const_get(mrb, top, MRB_SYM(Errno)), names = mrb_funcall_id(mrb, errno_module, MRB_SYM(constants), 0);
+  mrb_value errno_module = mrb_const_get(mrb, top, MRB_SYM(Errno));
+#if defined(RACTOR_ERRNO_OPEN)
+  ractor_vm_now->open = mrb_class_ptr(errno_module);
+#else
+  mrb_value names = mrb_funcall_id(mrb, errno_module, MRB_SYM(constants), 0);
   for (mrb_int i = 0; i < RARRAY_LEN(names); i++) {
     int ai = mrb_gc_arena_save(mrb);
     mrb_const_get(mrb, errno_module, mrb_symbol(RARRAY_PTR(names)[i]));
     mrb_gc_arena_restore(mrb, ai);
   }
+#endif
 }
 
 static void
@@ -142,10 +152,10 @@ gems_init(mrb_state *mrb, void *ud)
 void
 ractor_class_freeze(struct RClass *c)
 {
-  c->frozen = 1;
+  ractor_class_shut(c);
   if (c->c && c->c->tt == MRB_TT_SCLASS) c->c->frozen = 1;
   MRB_CLASS_ORIGIN(c);
-  c->frozen = 1;
+  ractor_class_shut(c);
 }
 
 static int

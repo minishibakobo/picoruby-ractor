@@ -2,6 +2,7 @@
 #
 # RACTOR_ALLOC=estalloc     the VM heap of the boards instead of the C library's malloc
 # RACTOR_BITS=32            the Integers and the boxing of a board's VM (needs gcc-multilib)
+# RACTOR_ERRNO=open         as on a board: the classes of Errno are made when they are asked for, and the module is not frozen
 # RACTOR_BOXING=word       a value is one word, as in PicoRuby's own builds for the host and for boards
 # RACTOR_VMS=2              the Ractors share so many VMs, as tasks; without it, a VM for each core
 # RACTOR_VMS=0              a VM and a thread for each Ractor
@@ -35,6 +36,7 @@ MRuby::Build.new(ENV.fetch('RACTOR_TARGET', 'ractor')) do |conf|
     conf.linker.flags.delete('-s')
   end
   conf.cc.defines << 'MRB_GC_STRESS' if ENV['RACTOR_GC_STRESS']
+  conf.cc.defines << 'RACTOR_ERRNO_OPEN' if ENV['RACTOR_ERRNO'] == 'open'
   conf.cc.defines.concat(ENV['RACTOR_DEFINES'].to_s.split)
 
   %w[mruby-posix minimum core stdlib].each { |name| conf.gembox name }

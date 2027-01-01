@@ -16,6 +16,7 @@ LEAVE_OUT = ENV.fetch('RACTOR_LEAVE_OUT', %w[
 ].join(' ')).split.map { |gem| "picoruby-#{gem}" }
 
 MRuby::CrossBuild.new(name) do |conf|
+  conf.cc.defines << 'RACTOR_ERRNO_ALL' if ENV['RACTOR_ERRNO'] == 'all' # closed in the Ractors, for about 30 KB of RAM
   conf.gems.reject! { |gem| LEAVE_OUT.include?(gem.name) }
   conf.gem gemdir: File.expand_path('../gems/picoruby-ractor', __dir__)
   conf.gem gemdir: File.expand_path(ENV['PICORUBY_RACT']) if ENV['PICORUBY_RACT']

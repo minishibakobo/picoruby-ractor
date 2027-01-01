@@ -1397,7 +1397,7 @@ install_read(reader *r, void *ud)
     MRB_CLASS_ORIGIN(own);
     own->frozen = 0;
     r_method(r, c, name, visibility);
-    own->frozen = !ractor_vm_now->main;
+    ractor_class_shut(own);
     return mrb_nil_value();
   }
   if (kind == X_ISOLATED) {
@@ -1428,14 +1428,14 @@ install_read(reader *r, void *ud)
     mrb_value v = r_value(r);
     outer->frozen = 0; /* reading v may have come by here */
     mrb_const_set(mrb, mrb_obj_value(outer), name, v);
-    outer->frozen = !ractor_vm_now->main;
+    ractor_class_shut(outer);
     return v;
   }
 
   struct RClass *c = r_class_made(r, kind, outer, name, have, nameless);
   mrb_value cv = mrb_obj_value(c);
   if (nameless && !have) nameless_put(mrb, path, c);
-  outer->frozen = !ractor_vm_now->main;
+  ractor_class_shut(outer);
 
   for (uint32_t n = r_u32(r); n > 0; n--) {
     const char *inner = r_cstr(r);
@@ -1527,7 +1527,7 @@ ractor_exports_refresh(mrb_state *mrb)
       struct RClass *outer = sep ? ractor_class_find(mrb, RSTRING_CSTR(mrb, mrb_str_new(mrb, key, sep - key))) : mrb->object_class;
       outer->frozen = 0;
       mrb_const_remove(mrb, mrb_obj_value(outer), mrb_intern_cstr(mrb, sep ? sep + 2 : key));
-      outer->frozen = 1;
+      ractor_class_shut(outer);
     }
     else if (stale) {
       install(mrb, key);
