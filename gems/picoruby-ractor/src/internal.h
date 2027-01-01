@@ -93,6 +93,9 @@ void ractor_hosts_ring_all(void);
 /* Each lets the other Ractors of the VM run meanwhile; false when the thread has to wait itself. */
 bool ractor_park_for_inbox(mrb_state *mrb, inbox *in, int64_t deadline);
 bool ractor_park_for_end(mrb_state *mrb, ractor *r);
+/* The thread of this VM is going to wait for the end of r inside a C function. False when it would never come. */
+bool ractor_host_blocks(ractor *r);
+void ractor_host_unblocks(void);
 bool ractor_park_for_time(mrb_state *mrb, int64_t deadline);
 bool ractor_park_for_fd(mrb_state *mrb, int fd, bool write, int64_t deadline);
 mrb_value *ractor_guest_storage(void);
@@ -111,6 +114,8 @@ static inline void ractor_host_leave(struct host *h) { (void)h; }
 static inline void ractor_hosts_ring_all(void) {}
 static inline bool ractor_park_for_inbox(mrb_state *mrb, inbox *in, int64_t d) { (void)mrb; (void)in; (void)d; return false; }
 static inline bool ractor_park_for_end(mrb_state *mrb, ractor *r) { (void)mrb; (void)r; return false; }
+static inline bool ractor_host_blocks(ractor *r) { (void)r; return true; }
+static inline void ractor_host_unblocks(void) {}
 static inline bool ractor_park_for_time(mrb_state *mrb, int64_t d) { (void)mrb; (void)d; return false; }
 static inline bool ractor_park_for_fd(mrb_state *mrb, int fd, bool w, int64_t d) { (void)mrb; (void)fd; (void)w; (void)d; return false; }
 static inline mrb_value *ractor_guest_storage(void) { return NULL; }

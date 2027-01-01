@@ -1048,12 +1048,18 @@ ractor_join(mrb_state *mrb, mrb_value self)
   bool gave_way = false;
   ractor_mutex_lock(&r->in->mutex);
   if (!r->ended) gave_way = ractor_park_for_end(mrb, r);
-  if (!r->ended && !gave_way && r->in->host && r->in->host == ractor_vm_now->self->in->host) {
+  if (!r->ended && !gave_way) {
     ractor_mutex_unlock(&r->in->mutex);
-    mrb_raise(mrb, ractor_error(mrb, "Error"), "waits for ever: the Ractor shares this VM, and can not run while a C function waits here");
-  }
-  while (!r->ended && !gave_way) {
-    gave_way = wait_or_give_way(mrb, &r->ended_cond, &r->in->mutex, RACTOR_FOREVER, NULL, r);
+    if (!ractor_host_blocks(r)) {
+      mrb_raise(mrb, ractor_error(mrb, "Error"), "waits for ever: the Ractor can not run while a C function waits here");
+    }
+    ractor_mutex_lock(&r->in->mutex);
+    while (!r->ended && !gave_way) {
+      gave_way = wait_or_give_way(mrb, &r->ended_cond, &r->in->mutex, RACTOR_FOREVER, NULL, r);
+    }
+    ractor_mutex_unlock(&r->in->mutex);
+    ractor_host_unblocks();
+    ractor_mutex_lock(&r->in->mutex);
   }
   bool ended = r->ended, failed = r->failed;
   ractor_mutex_unlock(&r->in->mutex);

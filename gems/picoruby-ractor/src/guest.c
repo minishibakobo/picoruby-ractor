@@ -36,6 +36,7 @@ struct host {
   bool runs;                   /* has its VM and its thread */
   bool gives_way;              /* the task that runs only computes: interrupt it when something comes */
   int end_waits;               /* its tasks that wait for the end of another */
+  struct ractor *blocks_for;   /* its thread waits for the end of this one: nothing here runs till then */
   /* only its own thread looks at these: */
   struct guest *guests;
   int64_t next;                /* no parked task has a deadline before this */
@@ -162,8 +163,43 @@ ractor_park_for_end(mrb_state *mrb, struct ractor *r)
   return true;
 }
 
+static ractor_mutex blocks_mutex = RACTOR_MUTEX_INITIALIZER;
+
+/* A thread that waits inside a C function holds up all Ractors of its VM. When the one it waits for is in a VM that is
+ * held up for one of a third, and so on, back to this VM, none of them would ever go on. */
 bool
-ractor_park_for_time(mrb_state *mrb, int64_t deadline)
+ractor_host_blocks(struct ractor *r)
+{
+  struct guest *g = guest_now();
+  struct host *own = g ? g->r->in->host : NULL;
+  if (own == NULL) return true;
+  bool ends = true;
+  ractor_mutex_lock(&blocks_mutex);
+  struct ractor *at = r;
+  for (int i = 0; at && !ractor_ended_p(at); i++) {
+    struct host *h = at->in->host;
+    if (h == own) ends = false;
+    if (h == NULL || h == own || i == RACTOR_VMS) break; /* or a circle of others, which one of them ends */
+    at = h->blocks_for;
+  }
+  if (ends) own->blocks_for = r;
+  ractor_mutex_unlock(&blocks_mutex);
+  return ends;
+}
+
+void
+ractor_host_unblocks(void)
+{
+  struct guest *g = guest_now();
+  if (g == NULL) return;
+  ractor_mutex_lock(&blocks_mutex);
+  g->r->in->host->blocks_for = NULL;
+  ractor_mutex_unlock(&blocks_mutex);
+}
+
+bool
+ractor_park_for_time(
+mrb_state *mrb, int64_t deadline)
 {
   return park(mrb, FOR_TIME, NULL, deadline);
 }

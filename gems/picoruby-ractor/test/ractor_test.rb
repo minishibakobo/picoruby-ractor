@@ -480,19 +480,22 @@ class RactorTest < Picotest::Test
     assert_equal TypeError, error_of { raise error }.class
   end
 
-  # Ten Ractors have to wait for one of their own VM somewhere, where VMs are shared. It ends, one way or the other
+  # Ten Ractors have to wait for one of their own VM somewhere, where VMs are shared, or in a circle for those of others.
+  # It ends, one way or the other
   def test_a_wait_in_c_for_a_ractor_of_the_same_vm_ends
-    found = 10.times.map do
-      Ractor.new do
-        inner = Ractor.new { Ractor.receive }
-        begin
-          Array.new(1) { inner << 7; inner.value }
-        rescue Ractor::Error => e
-          e.message.include?("waits for ever") ? [7] : e.message
+    30.times do
+      found = 10.times.map do
+        Ractor.new do
+          inner = Ractor.new { Ractor.receive }
+          begin
+            Array.new(1) { inner << 7; inner.value }
+          rescue Ractor::Error => e
+            e.message.include?("waits for ever") ? [7] : e.message
+          end
         end
-      end
-    end.map(&:value)
-    assert_equal [[7]] * 10, found
+      end.map(&:value)
+      assert_equal [[7]] * 10, found
+    end
   end
 
   class Box
