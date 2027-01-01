@@ -208,7 +208,7 @@ def check_all(uart)
   end
 
   check_part('pausing the Ractors') do
-    counter = Ractor.new { n = 0; n += 1 until Ractor.receive(timeout: 0); n }
+    counter = Ractor.new { count = 0; count += 1 until Ractor.receive(timeout: 0); count }
     seen = begin
       Ractor.pause { Ractor.receive(timeout: 5) }
     rescue Ractor::Error => e
