@@ -1257,6 +1257,7 @@ mrb_picoruby_ractor_gem_init(mrb_state *mrb)
 {
   bool main = ractor_vm_now == NULL;
   if (main) {
+    RACTOR_MAIN_INIT(mrb);
     ractor_vm_init_main(mrb);
     main_ractor = ractor_alloc();
     if (main_ractor == NULL) RACTOR_OOM(mrb);

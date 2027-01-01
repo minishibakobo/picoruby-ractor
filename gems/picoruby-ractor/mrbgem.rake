@@ -25,7 +25,7 @@ MRuby::Gem::Specification.new('picoruby-ractor') do |spec|
   #   vms:    so many VMs in all, each on its thread; the Ractors are tasks of these (src/guest.c). 0: a VM for each
   #           Ractor. :cores: a VM for each core of the machine that it runs on, 7 at most: mruby-task knows 8
   #           (MRB_TASK_MAX_VMS), and one is the main one. Without it, PCs and Linux get :cores, wasm with one thread
-  #           gets 1, and boards and wasm with threads get 0
+  #           and the RP2350 get 1 (the RP2350 can have no other), and other boards and wasm with threads get 0
   #   heap:   a heap of so many bytes for each VM that runs Ractors (src/heap.c).
   #           Needs the VM heap of the boards (alloc_estalloc: true) and GNU ld or lld
   #   share:  how a frozen object goes to another Ractor. :copy, or :frozen (src/region.c), which needs 64 bits and

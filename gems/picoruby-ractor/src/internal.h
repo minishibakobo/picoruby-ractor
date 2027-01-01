@@ -169,7 +169,12 @@ typedef struct ractor_vm {
   struct RObject *signal_raised; /* for ractor_again to raise */
   bool main;
 } ractor_vm;
+#if defined(RACTOR_BY_CORE)
+extern ractor_vm *ractor_vm_by_core[2];
+#define ractor_vm_now (ractor_vm_by_core[RACTOR_CORE_NOW])
+#else
 extern RACTOR_THREAD_LOCAL ractor_vm *ractor_vm_now;
+#endif
 
 /* vm.c: opening and closing the VM of a Ractor */
 ractor_vm *ractor_vm_open(void);  /* NULL when out of memory */

@@ -7,7 +7,11 @@ extern const int ractor_vm_gems_n;
 
 int mrb_core_init_protect(mrb_state *mrb, void (*body)(mrb_state *, void *), void *opaque);
 
+#if defined(RACTOR_BY_CORE)
+ractor_vm *ractor_vm_by_core[2];
+#else
 RACTOR_THREAD_LOCAL ractor_vm *ractor_vm_now;
+#endif
 static ractor_vm main_vm;
 
 static void
