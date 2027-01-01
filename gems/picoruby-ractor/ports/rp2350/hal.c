@@ -4,7 +4,7 @@
  *
  * PicoRuby is written for one core, and nothing of it is changed. So core 1 never calls what belongs to core 0:
  *   interrupts   mrb_task_disable_irq counts in one variable for the chip. The VM of the Ractors enters its exclusion once
- *                and stays in it (ractor_hal_tick_start), so that mruby-task has no reason to call that again, and its tick
+ *                and stays in it (src/board.c), so that mruby-task has no reason to call that again, and its tick
  *                leaves the queues of tasks alone.
  *   output       goes to core 0 through a ring (ractor_hal_write).
  *   the flash    can not be read while it is written, and the program is in it: whoever writes holds core 1 meanwhile
@@ -21,10 +21,16 @@
 #include "pico/cyw43_arch.h"
 #endif
 
-#include "task.h" /* mruby-task */
+#include <mruby.h>
 #include "../../include/ractor_hal.h"
 
-/* picoruby-machine; its hal.h does not go together with the headers of mruby-task */
+/* src/board.c: an mrb_state is a pointer here and no more, for this file sees its fields in other places than mruby */
+extern const int ractor_board_tick_us;
+void ractor_board_vm(mrb_state *mrb);
+void ractor_board_tick(mrb_state *mrb);
+void ractor_board_stack(mrb_state *mrb, void *end);
+
+/* picoruby-machine */
 int mrb_hal_write(int fd, const void *buf, int nbytes);
 void picorb_scheduler_service_add(mrb_state *mrb, void (*fn)(mrb_state *mrb, void *ud), void *ud);
 
@@ -112,38 +118,28 @@ ractor_sleep_us(int64_t us)
 
 /* ---- core 1 ---- */
 
-/* The timer of picoruby-machine ticks the main VM, every millisecond. The VM of the Ractors has one of its own on core 1.
- * It does the part of mrb_tick that ends a slice. The other part wakes the tasks that sleep in the queues of mruby-task,
- * and a Ractor does not sleep there (src/guest.c). */
-#define TICK_US (MRB_TICK_UNIT * 1000)
+/* The timer of picoruby-machine ticks the main VM. The VM of the Ractors has one of its own, which interrupts core 1. */
 static mrb_state *ticked;
 static int tick_alarm = -1;
 
 static void
 tick_again(void)
 {
-  while (hardware_alarm_set_target((uint)tick_alarm, make_timeout_time_us(TICK_US))) {}
+  while (hardware_alarm_set_target((uint)tick_alarm, make_timeout_time_us((uint64_t)ractor_board_tick_us))) {}
 }
 
 static void
 tick(uint alarm)
 {
   (void)alarm;
-  if (ticked) {
-    mrb_task *t = ticked->task.queues[MRB_TASK_QUEUE_READY];
-    ticked->task.tick++;
-    if (t && t->status == MRB_TASK_STATUS_RUNNING && t->timeslice > 0 && --t->timeslice == 0) ticked->task.switching = TRUE;
-  }
+  if (ticked) ractor_board_tick(ticked);
   tick_again();
 }
 
 void
 ractor_hal_tick_start(mrb_state *mrb)
 {
-  /* The VM is made on core 0. Its first exclusion turns off the interrupts of that core, and they come on again right
-   * after, but the VM stays in the exclusion: mruby-task counts for each VM, and only the first one counts on the chip. */
-  mrb_task_excl_enter(mrb);
-  mrb_task_enable_irq();
+  ractor_board_vm(mrb);
   ticked = mrb;
 }
 
@@ -164,8 +160,6 @@ core1_main(void)
   while (true) __wfe();
 }
 
-/* mruby raises SystemStackError when C comes this close to the end of the stack. */
-#define STACK_HEADROOM 2048
 #define STACK_PAINT 0x5AC0FFEEu
 
 /* Whether core 1 waits in the ROM for something to run. What runs there does not give the answer. */
@@ -190,9 +184,7 @@ ractor_thread_start(void (*main)(void *), void *arg)
   core1_stack = ractor_malloc(RACTOR_STACK_BYTES);
   if (core1_stack == NULL) return false;
   for (size_t i = 0; i < RACTOR_STACK_BYTES / sizeof(uint32_t); i++) core1_stack[i] = STACK_PAINT;
-#if defined(MRB_USE_C_STACK_CHECK)
-  mrb_c_stack_limit_set(ticked, (char *)core1_stack + STACK_HEADROOM);
-#endif
+  ractor_board_stack(ticked, core1_stack);
   start.main = main;
   start.arg = arg;
   core1_taken = true;

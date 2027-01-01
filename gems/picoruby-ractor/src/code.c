@@ -1566,6 +1566,8 @@ ractor_class_find(mrb_state *mrb, const char *path)
     else {
       mrb_value here = mrb_str_new(mrb, path, (mrb_int)(p - path) + (mrb_int)n);
       v = install(mrb, RSTRING_CSTR(mrb, here));
+      /* the main VM makes the class of an error of the system when it is first named, and a Ractor's has them all */
+      if (mrb_undef_p(v) && strncmp(path, "Errno::", 7) == 0 && c != mrb->object_class) v = mrb_const_get(mrb, mrb_obj_value(c), name);
     }
     if (mrb_type(v) != MRB_TT_CLASS && mrb_type(v) != MRB_TT_MODULE) {
       mrb_raisef(mrb, ractor_error(mrb, "Error"), "this Ractor does not have the class %s", path);

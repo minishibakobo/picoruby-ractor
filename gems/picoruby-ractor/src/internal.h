@@ -160,7 +160,7 @@ extern RACTOR_THREAD_LOCAL ractor_vm *ractor_vm_now;
 #endif
 
 /* vm.c: opening and closing the VM of a Ractor */
-void ractor_board_io_init(mrb_state *mrb); /* board_io.c, on the RP2350 only */
+void ractor_board_io_init(mrb_state *mrb); /* board.c, on the RP2350 only */
 ractor_vm *ractor_vm_open(void);  /* NULL when out of memory */
 void ractor_vm_close(ractor_vm *vm);
 void ractor_vm_init_main(mrb_state *mrb);

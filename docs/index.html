@@ -169,7 +169,7 @@ rake</code></pre>
 <li><b>PicoRuby and mruby are built as they are.</b> No patch, no changed copy of a header, no macro over a name of theirs, no function swapped when linking. <code>test/untouched.rb</code> looks for these in every build of the tests. What is used beyond the public interface of mruby is listed in <a href="development.md#the-parts-of-mruby-that-are-not-public">development.md</a>.</li>
 <li><b>Nobody writes a <code>Ractor::Table</code> after it was made.</b> All threads read it without a lock.</li>
 <li><b>A reference to a moved object must not look like an empty object.</b> With <code>MRB_NO_BOXING</code> the type is in the reference, and <code>share.c</code> corrects those that are left. <code>test/moved.rb</code> passes moved objects to the built-in methods to find places that it misses.</li>
-<li><b><code>ports/esp32/hal.c</code> does not touch what is inside an <code>mrb_state</code>.</b> ESP-IDF compiles this file, and its fields are laid out differently from those of the other files.</li>
+<li><b><code>hal.c</code> of <code>ports/esp32</code> and <code>ports/rp2350</code> does not touch what is inside an <code>mrb_state</code>.</b> The CMake of the firmware compiles these files, and its fields are laid out differently from those of the other files.</li>
 <li><b>The code of others stays out of this repository and is built in without a change.</b> A build gets it at a fixed commit. If it needs something else on PicoRuby, add that from outside, as <code>upstream/upstream.c</code> and <code>examples/picobrick-ractor/</code> do.</li>
 </ul>
 

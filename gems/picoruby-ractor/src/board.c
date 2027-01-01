@@ -1,5 +1,7 @@
-/* What a Ractor prints with on a board. PCs have mruby-io for that in each VM. On a board the IO is picoruby-machine's,
- * which is the main VM's alone: it reads from the USB and the UARTs. So the VM of the Ractors gets one that only writes. */
+/* The RP2350: what ports/rp2350/hal.c needs done inside a VM, and what a Ractor prints with.
+ *
+ * PicoRuby's rake compiles this file, as it compiles mruby, and the CMake of the firmware compiles hal.c with other
+ * settings: to that one the fields of an mrb_state lie elsewhere. So whatever looks into a VM is here. */
 #include "internal.h"
 
 #if defined(PICORB_PLATFORM_RP2)
@@ -7,6 +9,44 @@
 #include <mruby/class.h>
 #include <mruby/string.h>
 #include <mruby/variable.h>
+#include "task.h"
+
+/* ---- the VM of the Ractors, which runs on core 1 ---- */
+
+const int ractor_board_tick_us = MRB_TICK_UNIT * 1000;
+
+/* It is made on core 0. mruby-task turns interrupts off with a function that counts for the whole chip, and its own count
+ * for each VM says when. This one enters its exclusion here and stays in it, so that function is never called from core 1.
+ * The interrupts of core 0 are off between these two lines only. */
+void
+ractor_board_vm(mrb_state *mrb)
+{
+  mrb_task_excl_enter(mrb);
+  mrb_task_enable_irq();
+}
+
+/* The part of mrb_tick that ends a slice, in the interrupt of core 1's timer. The other part wakes the tasks that sleep in
+ * the queues of mruby-task, which needs the exclusion; but a Ractor does not sleep there (guest.c). */
+void
+ractor_board_tick(mrb_state *mrb)
+{
+  mrb_task *t = mrb->task.queues[MRB_TASK_QUEUE_READY];
+  mrb->task.tick++;
+  if (t && t->status == MRB_TASK_STATUS_RUNNING && t->timeslice > 0 && --t->timeslice == 0) mrb->task.switching = TRUE;
+}
+
+/* mruby raises SystemStackError when C comes this close to the end of the stack. */
+#define STACK_HEADROOM 2048
+
+void
+ractor_board_stack(mrb_state *mrb, void *end)
+{
+  mrb_c_stack_limit_set(mrb, (char *)end + STACK_HEADROOM);
+}
+
+/* ---- what a Ractor prints with ----
+ * PCs have mruby-io for that in each VM. On a board the IO is picoruby-machine's, which is the main VM's alone: it reads
+ * from the USB and the UARTs. So the VM of the Ractors gets one that only writes. */
 
 static mrb_int
 write_one(mrb_state *mrb, mrb_value self, mrb_value v, bool line)
