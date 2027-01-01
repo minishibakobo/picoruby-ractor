@@ -31,9 +31,16 @@ ours = ->(path) { path.start_with?("#{here}/") }
 roots = ["#{pico}/mrbgems/picoruby-mruby/lib/mruby/include", *Dir["#{pico}/mrbgems/picoruby-mruby/lib/mruby/mrbgems/*/include"], *Dir["#{pico}/mrbgems/*/include"]]
 theirs = roots.flat_map { |root| Dir["#{root}/**/*.h"].map { |file| [file.delete_prefix("#{root}/"), File.realpath(file)] } }.group_by(&:first).transform_values { |l| l.map(&:last) }
 seen = 0
+lost = []
 dependencies.each do |record|
   object, files = File.read(record).gsub("\\\n", ' ').split(/:\s/, 2)
-  files = files.to_s.lines.first.to_s.split.map { |f| File.realpath(File.expand_path(f, pico)) rescue nil }.compact
+  # the compiler runs in build/, and the names are as it was given them
+  files = files.to_s.lines.first.to_s.split.filter_map do |f|
+    File.realpath(File.expand_path(f, "#{pico}/build"))
+  rescue Errno::ENOENT
+    lost << "#{record}: #{f}"
+    nil
+  end
   source = files.find { |f| f.end_with?('.c') }
   next if source.nil?
 
@@ -47,6 +54,7 @@ dependencies.each do |record|
   end
 end
 abort 'no header of mruby in the records' if seen == 0
+wrong += lost.map { |line| "not found: #{line}" }
 
 # --- the functions
 defined = ->(file) { out('nm', '-g', file).lines.filter_map { |line| line.split.then { |w| w[-1].delete_prefix('_') if w[-2] =~ /\A[TDBRSV]\z/ } } }
