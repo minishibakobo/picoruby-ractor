@@ -32,3 +32,9 @@ stock = Ractor::KeyLockHash.new({ "apple" => 3 })
 stock["apple"].succ # wrong
 stock.fetch("apple").succ
 stock.store("apple", 1) # wrong
+
+prices = Ractor::Table.new({ "apple" => 120 })
+prices["apple"]
+prices.size.succ
+prices["pear"] = 90 # wrong
+Ractor::Table.new("apple") # wrong

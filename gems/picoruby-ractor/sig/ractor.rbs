@@ -74,4 +74,43 @@ class Ractor
   # Closes the default port. Only the Ractor itself can. See Ractor::Port#close.
   #
   def close: () -> Port[untyped]
+
+  class Table
+    include Enumerable[untyped]
+
+    def self.new: (Hash[untyped, untyped] | Array[untyped]) -> Table
+
+    def []: (untyped key) -> untyped
+
+    def key?: (untyped key) -> bool
+
+    def size: () -> Integer
+
+    def length: () -> Integer
+
+    def hash?: () -> bool
+
+    def fetch: (untyped key) -> untyped
+             | (untyped key, untyped default) -> untyped
+             | [T] (untyped key) { (untyped key) -> T } -> (untyped | T)
+
+    def dig: (untyped key, *untyped) -> untyped
+
+    def each: () { (untyped) -> void } -> self
+            | () -> Enumerator[untyped, self]
+
+    def keys: () -> Array[untyped]
+
+    def values: () -> Array[untyped]
+
+    def empty?: () -> bool
+
+    def to_h: () -> Hash[untyped, untyped]
+
+    def to_a: () -> Array[untyped]
+
+    def inspect: () -> String
+
+    def to_s: () -> String
+  end
 end

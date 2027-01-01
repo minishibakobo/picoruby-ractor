@@ -30,6 +30,14 @@ abort "no records of the compiler in #{build}" if dependencies.empty?
 ours = ->(path) { path.start_with?("#{here}/") }
 roots = ["#{pico}/mrbgems/picoruby-mruby/lib/mruby/include", *Dir["#{pico}/mrbgems/picoruby-mruby/lib/mruby/mrbgems/*/include"], *Dir["#{pico}/mrbgems/*/include"]]
 theirs = roots.flat_map { |root| Dir["#{root}/**/*.h"].map { |file| [file.delete_prefix("#{root}/"), File.realpath(file)] } }.group_by(&:first).transform_values { |l| l.map(&:last) }
+# the name of theirs that a header answers to, wherever it is: a copy can be in a directory of any name. One without a
+# directory, as crc.h, is too common to count outside of the build and of a directory for headers
+named = Hash.new do |known, header|
+  parts = header.split('/')
+  known[header] = [3, 2, 1].map { |n| parts.last(n).join('/') }.find do |name|
+    theirs[name] && (name.include?('/') || parts[-2].include?('include') || header.start_with?("#{build}/"))
+  end
+end
 seen = 0
 lost = []
 dependencies.each do |record|
@@ -46,8 +54,8 @@ dependencies.each do |record|
 
   files.grep(/\.h\z/).each do |header|
     wrong << "#{object} was compiled with #{header}" if ours[header] && !ours[source] && !source.start_with?("#{build}/")
-    name = header[%r{/include/(.+)\z}, 1]
-    next if name.nil? || ours[header] || theirs[name].nil?
+    name = named[header]
+    next if name.nil? || ours[header]
 
     seen += 1
     wrong << "#{object} has #{header} for #{theirs[name].join(' or ')}" unless theirs[name].include?(header)

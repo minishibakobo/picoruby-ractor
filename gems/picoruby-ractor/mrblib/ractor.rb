@@ -527,11 +527,16 @@ class Ractor
     # :singleton-method: new
     # :call-seq:
     #   Ractor::Table.new(hash_or_array) -> table
+    #
+    # Makes a table of what the Hash or the Array has now. Raises Ractor::Error for an object that can not be in a table.
 
     ##
     # :method: []
     # :call-seq:
     #   table[key_or_index] -> object or nil
+    #
+    # What is under the key, or in an Array at the index, which counts from the end when it is negative. +nil+ when there is
+    # nothing.
 
     ##
     # :method: key?
@@ -544,6 +549,8 @@ class Ractor
     # :method: size
     # :call-seq:
     #   table.size -> integer
+    #
+    # The number of pairs or of elements. Also as +length+.
 
     ##
     # :method: hash?
@@ -558,6 +565,9 @@ class Ractor
     #   table.fetch(key) -> object
     #   table.fetch(key, default) -> object
     #   table.fetch(key) { |key| ... } -> object
+    #
+    # As #[], but for a key that is not there it gives the default or what the block returns, and without them raises KeyError,
+    # or IndexError in an Array.
     def fetch(key, *default)
       return self[key] if key?(key)
       return yield(key) if block_given?
@@ -568,6 +578,8 @@ class Ractor
 
     # call-seq:
     #   table.dig(key, ...) -> object or nil
+    #
+    # Goes down one key after the other, and is +nil+ as soon as one is not there.
     def dig(key, *rest)
       found = self[key]
       found.nil? || rest.empty? ? found : found.dig(*rest)
@@ -576,6 +588,9 @@ class Ractor
     # call-seq:
     #   table.each { |key, value| ... } -> table
     #   table.each { |element| ... } -> table
+    #
+    # Runs the block for each pair or element, in the order of the Hash or Array it was made from. Without a block, an
+    # Enumerator.
     def each
       return to_enum(:each) unless block_given?
 
@@ -597,14 +612,20 @@ class Ractor
 
     # call-seq:
     #   table.keys -> array
+    #
+    # The keys, or the indexes of an Array.
     def keys = (0...size).map { |i| __key_at(i) }
 
     # call-seq:
     #   table.values -> array
+    #
+    # The values, or the elements of an Array. A Hash or an Array among them is a Ractor::Table.
     def values = hash? ? (0...size).map { |i| __value_at(i) } : to_enum(:each).to_a
 
     # call-seq:
     #   table.empty? -> true or false
+    #
+    # Whether there is nothing in it.
     def empty? = size == 0
 
     # call-seq:
@@ -621,7 +642,11 @@ class Ractor
 
     # call-seq:
     #   table.inspect -> string
+    #
+    # All of it as text, which for a big table is long. Also as +to_s+.
     def inspect = "#<Ractor::Table #{__copy.inspect}>"
+
+    # The same as #inspect.
     alias to_s inspect
   end
 
