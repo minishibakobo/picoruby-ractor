@@ -696,8 +696,7 @@ class RactorTest < Picotest::Test
   end
 
   def test_only_the_main_ractor_can_pause
-    e = assert_raise(Ractor::RemoteError) { Ractor.new { Ractor.pause { } }.value }
-    assert_equal Ractor::Error, e.cause.class
+    assert_equal Ractor::Error, error_of { Ractor.new { Ractor.pause { } }.value }.cause.class
   end
 
   def test_garbage_is_collected_while_the_main_ractor_waits
