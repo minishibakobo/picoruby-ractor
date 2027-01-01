@@ -143,10 +143,12 @@ ractor_views_close(ractor_vm *vm)
   }
 }
 
+/* A view of a part of t. What can raise or run the GC comes first: the GC may free the last view of t, and its views. */
 static mrb_value
-view_new(mrb_state *mrb, struct RClass *c, struct views *of, const struct node *node)
+view_new(mrb_state *mrb, struct RClass *c, struct table *t, const struct node *node)
 {
   ractor_vm *vm = ractor_vm_now;
+  struct RData *d = mrb_data_object_alloc(mrb, c, NULL, &view_type);
   if (vm->views_spare == NULL) {
     struct slab *s = ractor_malloc(sizeof(*s));
     if (s == NULL) RACTOR_OOM(mrb);
@@ -157,7 +159,15 @@ view_new(mrb_state *mrb, struct RClass *c, struct views *of, const struct node *
       vm->views_spare = &s->v[i];
     }
   }
-  struct RData *d = mrb_data_object_alloc(mrb, c, NULL, &view_type);
+  struct views *of = vm->views;
+  while (of && of->t != t) of = of->next;
+  if (of == NULL) {
+    of = ractor_malloc(sizeof(*of));
+    if (of == NULL) RACTOR_OOM(mrb);
+    ractor_shared_retain(&t->shared);
+    *of = (struct views){ .t = t, .next = vm->views };
+    vm->views = of;
+  }
   struct view *v = vm->views_spare;
   vm->views_spare = v->u.next;
   v->of = of;
@@ -168,38 +178,10 @@ view_new(mrb_state *mrb, struct RClass *c, struct views *of, const struct node *
   return mrb_obj_value(d);
 }
 
-/* A view of the table t in this VM. */
 static mrb_value
 table_view(mrb_state *mrb, struct table *t, size_t at)
 {
-  ractor_vm *vm = ractor_vm_now;
-  struct RClass *c = ractor_class_find(mrb, "Ractor::Table");
-  struct views *of = vm->views;
-  while (of && of->t != t) of = of->next;
-  if (of == NULL) {
-    of = ractor_malloc(sizeof(*of));
-    if (of == NULL) RACTOR_OOM(mrb);
-    ractor_shared_retain(&t->shared);
-    *of = (struct views){ .t = t, .n = 1, .next = vm->views };
-    vm->views = of;
-    /* counted until the view is there, which can raise */
-    mrb_value v = mrb_nil_value();
-    struct mrb_jmpbuf *prev = mrb->jmp, here;
-    MRB_TRY(&here) {
-      mrb->jmp = &here;
-      v = view_new(mrb, c, of, (const struct node *)(t->mem + at));
-      mrb->jmp = prev;
-    } MRB_CATCH(&here) {
-      mrb->jmp = prev;
-      vm->views = of->next;
-      ractor_free(of);
-      ractor_shared_release(&t->shared);
-      MRB_THROW(prev);
-    } MRB_END_EXC(&here);
-    of->n--;
-    return v;
-  }
-  return view_new(mrb, c, of, (const struct node *)(t->mem + at));
+  return view_new(mrb, ractor_class_find(mrb, "Ractor::Table"), t, (const struct node *)(t->mem + at));
 }
 
 static struct view *
@@ -473,7 +455,7 @@ string_at(mrb_state *mrb, mrb_value holder, const struct table *t, const struct 
 static mrb_value
 value_at(mrb_state *mrb, mrb_value self, struct view *v, const struct cell *c)
 {
-  const struct table *t = v->of->t;
+  struct table *t = v->of->t;
   switch (KIND(c)) {
   case C_FALSE: return mrb_false_value();
   case C_TRUE: return mrb_true_value();
@@ -483,7 +465,7 @@ value_at(mrb_state *mrb, mrb_value self, struct view *v, const struct cell *c)
 #endif
   case C_SYM: return mrb_symbol_value(mrb_intern(mrb, t->mem + c->u.at, c->len));
   case C_STR: return string_at(mrb, self, t, c);
-  case C_HASH: case C_ARY: return view_new(mrb, mrb_obj_class(mrb, self), v->of, (const struct node *)(t->mem + c->u.at));
+  case C_HASH: case C_ARY: return view_new(mrb, mrb_obj_class(mrb, self), v->of->t, (const struct node *)(t->mem + c->u.at));
   default: return mrb_nil_value();
   }
 }

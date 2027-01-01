@@ -128,7 +128,6 @@ mrb_value ractor_bytes_string(mrb_state *mrb, ractor_shared *s);
 ractor_shared *ractor_table_ptr(mrb_value v, uint64_t *at);
 mrb_value ractor_table_view(mrb_state *mrb, ractor_shared *s, uint64_t at);
 void ractor_table_init(mrb_state *mrb, struct RClass *ractor);
-void ractor_views_close(struct ractor_vm *vm); /* after mrb_close */
 
 /* What the gem keeps for each VM. The running thread's one is ractor_vm. */
 typedef struct ractor_vm {
@@ -204,6 +203,8 @@ void ractor_class_export(mrb_state *mrb, struct RClass *c);
 struct RClass *ractor_class_find(mrb_state *mrb, const char *path);
 /* Brings what was exported anew since into a VM that has the older one. */
 void ractor_exports_refresh(mrb_state *mrb);
+/* table.c: after mrb_close */
+void ractor_views_close(ractor_vm *vm);
 mrb_value ractor_const_missing(mrb_state *mrb, mrb_value mod);
 /* The classes known from now on are read again from this VM. */
 void ractor_export_begin(void);
