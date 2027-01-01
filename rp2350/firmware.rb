@@ -14,7 +14,7 @@ ENV['MRUBY_CONFIG'] = "#{here}/build_config.rb"
 r2p2 = "#{picoruby}/mrbgems/picoruby-r2p2"
 sdk = ENV['PICO_SDK_PATH'] ||= "#{r2p2}/lib/pico-sdk"
 library = "#{picoruby}/build/r2p2-picoruby-#{board}"
-out = "#{picoruby}/build/ractor-rp2350/#{board}#{'-check' if check}"
+out = "#{picoruby}/build/ractor-firmware/#{board}#{'-check' if check}"
 FileUtils.mkdir_p out
 
 def sh(*command, **options) = system(*command, **options) || abort("failed: #{command.join(' ')}")
