@@ -33,8 +33,8 @@ module Upstream
     Rake::FileTask.define_task code => [spec.build.mrbcfile, __FILE__, "#{__dir__}/upstream.c", *paths] do
       FileUtils.mkdir_p gen
       File.open(code, 'w') do |f|
-        spec.mrbc.run f, paths, 'upstream_code', cdump: false
-        f.puts "#define UPSTREAM_INIT mrb_#{spec.funcname}_gem_init", "#define UPSTREAM_FINAL mrb_#{spec.funcname}_gem_final"
+        spec.mrbc.run f, paths, "upstream_code_#{spec.funcname}", cdump: false
+        f.puts "#define UPSTREAM_CODE upstream_code_#{spec.funcname}", "#define UPSTREAM_INIT mrb_#{spec.funcname}_gem_init", "#define UPSTREAM_FINAL mrb_#{spec.funcname}_gem_final"
         f.puts File.read("#{__dir__}/upstream.c")
       end
     end
