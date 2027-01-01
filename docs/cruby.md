@@ -22,7 +22,7 @@ These are the differences that we found in this version.
 
 | Situation | CRuby | picoruby-ractor |
 |---|---|---|
-| Passing an object that is frozen or went through `make_shareable` | Both share the same object | The other side gets a copy with the same contents, and `equal?` is `false`. Large strings and tables can be [shared with a setting](design.md#passing-large-data) |
+| Passing an object that is frozen or went through `make_shareable` | Both share the same object | The other side gets a copy with the same contents, and `equal?` is `false`. Long strings are still read in one place, and a large table is with [`Ractor::Table`](design.md#passing-large-data) |
 | Passing an object of a subclass of `Range` | It arrives as the subclass | It arrives as a plain `Range` |
 | Receiving with `value` | Passed without a copy | Copied. An `IO`, or a `Proc` not made with `Ractor.shareable_proc` or the like, cannot be returned (`Ractor::Error`). Singleton methods are dropped without an exception |
 | Changing a class inside a Ractor that did not create it | `Ractor::IsolationError` | `FrozenError` |
