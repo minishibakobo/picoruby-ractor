@@ -155,6 +155,10 @@ node ../picoruby-ractor/test/wasm.mjs build/picoruby-wasm-test/bin/picoruby.js .
 - If you do not use the runner that comes with PicoRuby, and run PicoRuby step by step from your own JavaScript (on Cloudflare Workers, for example), call `close` on each `Task` that has finished. Otherwise they stay, and the program gets slower and slower. This worked on the development server of Workers. We have not tried it in production.
 - The name of the output directory is always `build/picoruby-wasm-test`. To make both kinds, use a separate PicoRuby tree for each.
 
+## RP2350
+
+Ractors share one VM, which runs on the second core. The build of R2P2 with this gem has a script: see [rp2350/README.md](../rp2350/README.md).
+
 ## ESP32-S3 (QEMU)
 
 You can add this gem to R2P2-ESP32 and run it in QEMU. The steps are in [esp32/README.md](../esp32/README.md). We have not tried a real board.

@@ -59,13 +59,14 @@ In these cases, something else fits better.
 | ESP32-S3 (QEMU) | The examples run. One or two [tests do not pass](esp32/README.md#things-to-watch-out-for). Not tried on a real board |
 | macOS (Apple silicon) | All tests pass on 27.3.1. The socket gem has not been tried |
 | Windows | Not tried |
-| Raspberry Pi Pico (RP2040, RP2350) | Does not work. The part that adapts the gem to this board (its port) does not exist yet |
+| Raspberry Pi Pico 2 W (RP2350) | The firmware [builds](rp2350/README.md). Whether it passes its check on a board is not known yet |
+| Raspberry Pi Pico (RP2040) | Does not work. The part that adapts the gem to this board (its port) does not exist |
 
 **The PicoRuby that runs on mruby/c (FemtoRuby) is not supported.** This gem relies on each VM having its own memory and its own classes. Where VMs share them, and nothing protects them from being used at the same time, VMs cannot safely run in parallel. This is the case for the mruby/c in PicoRuby `bfe79ff`. Support for it is future work.
 
 ## Try it
 
-These are the steps for Linux and macOS. For wasm, see [Building](docs/build.md#wasm); the ESP32-S3 has [its own steps](esp32/README.md).
+These are the steps for Linux and macOS. For wasm, see [Building](docs/build.md#wasm); the ESP32-S3 and the RP2350 have steps of their own ([ESP32-S3](esp32/README.md), [RP2350](rp2350/README.md)).
 
 You need Git, CRuby (we used 3.3) and a C compiler (GCC on Linux, the Xcode command line tools on macOS). On Ubuntu, this installs them all (checked on 24.04).
 
