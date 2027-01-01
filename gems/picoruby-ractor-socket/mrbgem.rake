@@ -11,4 +11,6 @@ MRuby::Gem::Specification.new('picoruby-ractor-socket') do |spec|
   spec.cc.include_paths << "#{dir}/../picoruby-ractor/include"
   spec.cc.include_paths << "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems/mruby-io/include"
   def spec.ractor_safe? = true
+  # its classes go to a Ractor when one needs them: src/ractor_socket.c has the list
+  def spec.ractor_carries = %w[picoruby-socket]
 end

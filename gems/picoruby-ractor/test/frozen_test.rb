@@ -1,13 +1,8 @@
-# Frozen contents: the same results whether they are shared (RACTOR_SHARE=1) or copied. What only the shared ones do
-# is asked where the build has them.
-class RegionTest < Picotest::Test
+# Frozen contents that go to other Ractors as copies, and long Strings, whose bytes all read in one place.
+class FrozenTest < Picotest::Test
   TABLE = Ractor.make_shareable(Hash[(0...3000).map { |i| ["key#{i}", { "id" => i, "tags" => ["a#{i}", i * 0.5, nil, true] }] }])
   LONG = Ractor.make_shareable("héllo wörld " * 500)
   ROWS = Ractor.make_shareable((0...2000).map { |i| [i, "row #{i} is rather long to be embedded"] })
-
-  def needs_sharing
-    skip "frozen contents are copied in this build (RACTOR_SHARE=1 shares them)" unless Ractor.respond_to?(:__regions)
-  end
 
   def test_every_ractor_reads_it
     sums = Array.new(8) { |n| Ractor.new(n) { |k| (0...3000).sum { |i| TABLE["key#{i}"]["id"] } + TABLE["key#{k}"]["tags"].size } }.map(&:value)
@@ -68,28 +63,6 @@ class RegionTest < Picotest::Test
     assert_equal [[1500, "value 1500" * 5], 5000, "cdefgab", 2000], r.value
   end
 
-  def test_is_let_go_when_nobody_holds_it
-    needs_sharing
-
-    GC.start
-    before = Ractor.__regions
-    make = -> { Ractor.new(Ractor.make_shareable(Array.new(500) { |i| "item number #{i} of the list" })) { |a| a.size }.value }
-    assert_equal [500] * 20, (1..20).map { make.call }
-    12.times { GC.start; Ractor.new { GC.start }.join }
-    after = Ractor.__regions
-    # a VM that several Ractors share looks at its garbage when it likes
-    assert_equal true, after[0] - before[0] <= 8
-  end
-
-  def test_is_one_object_for_all
-    needs_sharing
-
-    before = Ractor.__regions[0]
-    ids = Array.new(4) { Ractor.new(ROWS) { |rows| [rows.object_id, rows[7].object_id] } }.map(&:value)
-    assert_equal 1, ids.uniq.size
-    assert_equal true, Ractor.__regions[0] <= before
-  end
-
   def test_what_can_not_be_shared_is_copied_with_what_can
     big = Ractor.make_shareable(["x" * 3000, "y" * 3000])
     point = Ractor.make_shareable({ a_rather_unusual_name_for_a_symbol: big, 1..2 => "range", "default" => Struct.new(:a).new(1) })
@@ -118,16 +91,35 @@ class RegionTest < Picotest::Test
     assert_equal ["made elsewhere 999"] * 6, Array.new(6) { Ractor.new(list) { |a| Ractor.new(a) { |b| b.last }.value } }.map(&:value)
   end
 
-  def test_has_no_singleton_class
-    needs_sharing
-
-    assert_raise(TypeError) { def ROWS.x = 1 }
-  end
-
   def test_stays_apart_from_what_is_not_frozen
     list = Array.new(500) { |i| "open #{i}" }
     r = Ractor.new(list) { |a| a << "mine"; a[0] << "!"; [a.size, a[0]] }
     assert_equal [501, "open 0!"], r.value
     assert_equal [500, "open 0"], [list.size, list[0]]
+  end
+
+  def test_a_long_string_outlives_its_sender
+    make = -> { Ractor.new { Ractor.make_shareable("0123456789" * 1000) }.value }
+    texts = Array.new(5) { make.call }
+    junk = nil
+    5.times { junk = Array.new(2000) { |i| "junk #{i}" }; GC.start }
+    assert_equal [10_000] * 5, texts.map(&:size)
+    assert_equal ["89012"] * 5, texts.map { |text| text[9988, 5] }
+    assert_equal 2000, junk.size
+  end
+
+  def test_a_long_string_that_is_part_of_another
+    whole = ("abcdefghij" * 1000).freeze
+    part = whole[5, 5000].freeze
+    sizes = Ractor.new(whole, part) { |a, b| [a.size, b.size, b[0, 3], a[0, 3]] }.value
+    assert_equal [10_000, 5000, "fgh", "abc"], sizes
+    assert_equal "fgh", Ractor.new(part) { |b| Ractor.new(b) { |c| c[0, 3] }.value }.value
+    assert_equal "abc", whole[0, 3]
+  end
+
+  def test_a_long_string_as_a_key_and_with_a_class_of_its_own
+    text = ("k" * 2000).freeze
+    assert_equal 7, Ractor.new({ text => 7 }.freeze, text) { |h, k| h[k] }.value
+    assert_true Ractor.new(text) { |a| a == "k" * 2000 && a.hash == ("k" * 2000).hash }.value
   end
 end

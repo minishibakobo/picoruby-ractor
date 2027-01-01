@@ -2,11 +2,9 @@
 #
 # RACTOR_ALLOC=estalloc     the VM heap of the boards instead of the C library's malloc
 # RACTOR_BITS=32            the Integers and the boxing of a board's VM (needs gcc-multilib)
+# RACTOR_BOXING=word       a value is one word, as in PicoRuby's own builds for the host and for boards
 # RACTOR_VMS=2              the Ractors share so many VMs, as tasks; without it, a VM for each core
 # RACTOR_VMS=0              a VM and a thread for each Ractor
-# RACTOR_HEAP_BYTES=196608  a heap of its own for each of those VMs; needs RACTOR_ALLOC=estalloc and GNU ld or lld
-# RACTOR_SHARE=1            frozen Strings, Arrays and Hashes are read by all Ractors in one place, not copied
-#                           (64 bits only; mruby needs patches/mruby-shared-contents.patch)
 # RACTOR_MOVED=fast         what was moved away is not checked for in every place: faster with AOT, see docs/build.md
 # RACTOR_WEB=1              sockets inside Ractors, and picobrick with a Ractor for each connection, as in
 #                           examples/picobrick-ractor (64 bits only; needs OpenSSL)
@@ -26,7 +24,7 @@ MRuby::Build.new(ENV.fetch('RACTOR_TARGET', 'ractor')) do |conf|
     conf.cc.defines << 'MRB_INT32' << 'MRB_WORD_BOXING' << 'MRB_32BIT' << '_TIME_BITS=64' << '_FILE_OFFSET_BITS=64'
     [conf.cc, conf.linker].each { |tool| tool.flags << '-m32' }
   else
-    conf.cc.defines << 'MRB_INT64' << 'MRB_NO_BOXING'
+    conf.cc.defines << 'MRB_INT64' << (ENV['RACTOR_BOXING'] == 'word' ? 'MRB_WORD_BOXING' : 'MRB_NO_BOXING')
   end
   [conf.cc, conf.linker].each { |tool| tool.flags << "-fsanitize=#{ENV['RACTOR_SANITIZE']}" } if ENV['RACTOR_SANITIZE']
 

@@ -6,7 +6,7 @@ MRuby::Gem::Specification.new('picoruby-ractor-pipeline') do |spec|
   spec.summary = 'Builds Ractor::Pipeline of ko1/ractor-pipeline into PicoRuby'
 
   spec.require_name = 'ractor-pipeline'
-  spec.rbfiles = Upstream.rbfiles('ractor-pipeline', %w[ractor/pipeline/version.rb ractor/pipeline.rb], build.gem_clone_dir)
+  Upstream.build(spec, 'ractor-pipeline', %w[ractor/pipeline/version.rb ractor/pipeline.rb])
 
   mruby = "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems"
   spec.add_dependency 'picoruby-ractor', gemdir: "#{dir}/../picoruby-ractor"

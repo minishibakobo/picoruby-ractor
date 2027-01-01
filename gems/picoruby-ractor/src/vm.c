@@ -5,8 +5,6 @@
 extern const struct ractor_vm_gem { void (*init)(mrb_state *); void (*final)(mrb_state *); } ractor_vm_gems[];
 extern const int ractor_vm_gems_n;
 
-int mrb_core_init_protect(mrb_state *mrb, void (*body)(mrb_state *, void *), void *opaque);
-
 RACTOR_THREAD_LOCAL ractor_vm *ractor_vm_now;
 static ractor_vm main_vm;
 
@@ -92,62 +90,7 @@ ractor_no_thread(mrb_state *mrb, mrb_value klass)
              "can not make a %C in a Ractor other than the main one: make a Ractor", mrb_class_ptr(klass));
 }
 
-/* ---- Errno ---- */
-
-/* mruby-errno makes the class of an error when it is first asked for, but the modules of a Ractor's VM are frozen, and all
- * the classes from the start would take 30 KB for each VM. So these methods open Errno for as long as they run. */
-static const struct { bool of_errno, singleton; const char *name; } errno_methods[] = {
-  { true, true, "__errno_define" }, { false, true, "_sys_fail" }, { false, false, "initialize" }
-};
-enum { ERRNO_METHODS = sizeof(errno_methods) / sizeof(errno_methods[0]) };
-
-struct errno_call { mrb_func_t func; mrb_value self; };
-
 static mrb_value
-errno_call_body(mrb_state *mrb, void *ud)
-{
-  struct errno_call *c = ud;
-  return c->func(mrb, c->self);
-}
-
-static mrb_value
-with_errno_open(mrb_state *mrb, mrb_value self, int i)
-{
-  struct RClass *errno_module = mrb_module_get_id(mrb, MRB_SYM(Errno));
-  struct errno_call c = { ractor_vm_now->errno_calls[i], self };
-  mrb_bool raised = FALSE;
-  errno_module->frozen = 0;
-  mrb_value v = mrb_protect_error(mrb, errno_call_body, &c, &raised);
-  /* the class that it made, if it did: the answer, that of the error raised, or the new one of self */
-  struct RClass *k = mrb_class_p(v) ? mrb_class_ptr(v) : mrb_obj_class(mrb, raised ? v : self);
-  if (strncmp(mrb_class_name(mrb, k), "Errno::", 7) == 0) ractor_class_freeze(k);
-  errno_module->frozen = 1;
-  if (raised) mrb_exc_raise(mrb, v);
-  return v;
-}
-
-static mrb_value errno_define(mrb_state *mrb, mrb_value self) { return with_errno_open(mrb, self, 0); }
-static mrb_value errno_sys_fail(mrb_state *mrb, mrb_value self) { return with_errno_open(mrb, self, 1); }
-static mrb_value errno_initialize(mrb_state *mrb, mrb_value self) { return with_errno_open(mrb, self, 2); }
-
-static void
-errno_init(mrb_state *mrb)
-{
-  static const mrb_func_t opens[ERRNO_METHODS] = { errno_define, errno_sys_fail, errno_initialize };
-  mrb_value top = mrb_obj_value(mrb->object_class);
-  if (!mrb_const_defined(mrb, top, MRB_SYM(Errno))) return;
-  for (int i = 0; i < ERRNO_METHODS; i++) {
-    mrb_value of = mrb_const_get(mrb, top, errno_methods[i].of_errno ? MRB_SYM(Errno) : MRB_SYM(SystemCallError));
-    struct RClass *owner = errno_methods[i].singleton ? mrb_singleton_class_ptr(mrb, of) : mrb_class_ptr(of), *c = owner;
-    mrb_sym name = mrb_intern_cstr(mrb, errno_methods[i].name);
-    mrb_method_t m = mrb_method_search_vm(mrb, &c, name);
-    if (MRB_METHOD_UNDEF_P(m) || !MRB_METHOD_CFUNC_P(m)) continue;
-    ractor_vm_now->errno_calls[i] = MRB_METHOD_CFUNC(m);
-    mrb_define_method_id(mrb, owner, name, opens[i], MRB_ARGS_ANY());
-  }
-}
-
-static void
 gems_init(mrb_state *mrb, void *ud)
 {
   (void)ud;
@@ -167,8 +110,8 @@ gems_init(mrb_state *mrb, void *ud)
     mrb_vm_ci_env_clear(mrb, mrb->c->cibase);
     if (mrb->exc) mrb_exc_raise(mrb, mrb_obj_value(mrb->exc));
   }
-  errno_init(mrb);
   mrb_state_atexit(mrb, gems_final);
+  return mrb_nil_value();
 }
 
 /* As in CRuby, a class belongs to the Ractor that made it, and those that come with a VM or from another
@@ -196,10 +139,13 @@ ractor_vm_open(void)
   ractor_vm *vm = ractor_malloc(sizeof(*vm)), *before = ractor_vm_now;
   if (vm == NULL) return NULL;
   memset(vm, 0, sizeof(*vm));
-  vm->heap = ractor_heap_open();
   ractor_vm_now = vm; /* what the gems' init belongs to */
   vm->mrb = mrb_open_core();
-  if (vm->mrb && !vm->mrb->exc) mrb_core_init_protect(vm->mrb, gems_init, NULL);
+  if (vm->mrb && !vm->mrb->exc) {
+    mrb_bool raised = FALSE;
+    mrb_value e = mrb_protect_error(vm->mrb, gems_init, NULL, &raised);
+    if (raised) vm->mrb->exc = mrb_obj_ptr(e);
+  }
   if (vm->mrb == NULL || vm->mrb->exc) {
     if (vm->mrb) mrb_print_error(vm->mrb);
     ractor_vm_close(vm);
@@ -207,6 +153,12 @@ ractor_vm_open(void)
   }
   else {
     mrb_objspace_each_objects(vm->mrb, freeze_each, NULL);
+    /* mruby-errno makes the class of an error when it is first asked for, and all of them from the start would take
+     * 30 KB for each VM: this module stays open. */
+    mrb_value top = mrb_obj_value(vm->mrb->object_class);
+    if (mrb_const_defined_at(vm->mrb, top, MRB_SYM(Errno))) {
+      mrb_class_ptr(mrb_const_get(vm->mrb, top, MRB_SYM(Errno)))->frozen = 0;
+    }
   }
   ractor_vm_now = before;
   return vm;
@@ -218,8 +170,8 @@ ractor_vm_close(ractor_vm *vm)
   ractor_vm *before = ractor_vm_now;
   ractor_vm_now = vm;
   if (vm->mrb) mrb_close(vm->mrb);
-  ractor_heap_close(vm->heap);
   ractor_free(vm->wrappers);
+  ractor_views_close(vm);
   strmap_clear(&vm->imported, NULL);
   strmap_clear(&vm->nameless, NULL);
   strmap_clear(&vm->installed, NULL);

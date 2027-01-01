@@ -66,6 +66,22 @@ typedef struct ractor_movable {
 /* Once for each kind, from the gem's init in the main VM. */
 void ractor_movable_add(const ractor_movable *m);
 
+/* ---- classes with methods in C ---- */
+
+/* A class of the main VM goes to a Ractor's when it is needed there, its Ruby methods as code. This says which of its
+ * methods in C may go along: those that keep nothing in static variables. Each of the others raises Ractor::Error when
+ * a Ractor calls it. Names are separated by spaces. The class itself stays as its gem made it. */
+typedef struct ractor_c_class {
+  const char *path;              /* "TCPSocket" */
+  const char *methods;           /* of its instances */
+  const char *class_methods;     /* of the class */
+  const char *own;               /* NULL, or a module: a Ractor's VM has its methods in place of those of the same
+                                    name, and the one in C under the name with _in_c behind it */
+  const char *own_class_methods; /* the same for the class */
+} ractor_c_class;
+/* From the gem's init in the main VM, with n of them that stay there. */
+void ractor_c_classes_add(const ractor_c_class *list, int n);
+
 /* ---- waiting for a descriptor ---- */
 
 /* True once fd can be read (written), nil when the time is over, or Ractor::AGAIN: the Ruby code around it is to

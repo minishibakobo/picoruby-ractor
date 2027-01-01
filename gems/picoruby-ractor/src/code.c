@@ -11,14 +11,45 @@
 #include <mruby/opcode.h>
 #include <mruby/range.h>
 
-mrb_value mrb_attr_reader(mrb_state *, mrb_value);
-mrb_value mrb_attr_writer(mrb_state *, mrb_value);
-
 /* ---- what has been exported ---- */
 
 /* One export: a class ("App::Point"), another constant ("LIMIT"), or a method added to a builtin class
  * ("Object#fib"). */
 struct export { int refs; ractor_message *m; uintptr_t version; };
+
+/* ---- classes with methods in C that may go over (ractor.h) ---- */
+
+#define C_CLASSES_MAX 16
+static struct { const ractor_c_class *c; uint32_t stamp; } c_classes[C_CLASSES_MAX]; /* the main VM's thread writes */
+static int c_classes_n;
+
+void
+ractor_c_classes_add(const ractor_c_class *list, int n)
+{
+  for (int i = 0; i < n && c_classes_n < C_CLASSES_MAX; i++) {
+    c_classes[c_classes_n].stamp = 0;
+    c_classes[c_classes_n++].c = &list[i];
+  }
+}
+
+static int
+c_class_at(const char *path)
+{
+  for (int i = 0; i < c_classes_n; i++) {
+    if (strcmp(c_classes[i].c->path, path) == 0) return i;
+  }
+  return -1;
+}
+
+static bool
+listed_p(const char *names, const char *name)
+{
+  size_t n = strlen(name);
+  for (const char *p = names; p && (p = strstr(p, name)); p += n) {
+    if ((p == names || p[-1] == ' ') && (p[n] == ' ' || p[n] == '\0')) return true;
+  }
+  return false;
+}
 
 static uintptr_t exports_version;  /* goes up when one is replaced by another */
 
@@ -681,7 +712,7 @@ ractor_code_read(reader *r)
 /* ---- classes: writing ---- */
 
 enum export_kind { X_CLASS, X_MODULE, X_VALUE, X_ISOLATED, X_METHOD };
-enum method_kind { M_CODE, M_READER, M_WRITER, M_ALIAS, M_UNDEF, M_STUB };
+enum method_kind { M_CODE, M_READER, M_WRITER, M_ALIAS, M_UNDEF, M_STUB, M_C };
 enum super_kind { S_PATH, S_MEMBERS };
 
 /* The members of a class made by Data.define or Struct.new, or nil. */
@@ -691,7 +722,16 @@ members_of(mrb_state *mrb, struct RClass *c)
   return mrb_iv_get(mrb, mrb_obj_value(c), MRB_SYM(__members__));
 }
 
-struct methods { writer *w; struct RClass *c; bool singleton; uint32_t n; bool count; };
+struct methods {
+  writer *w;
+  struct RClass *c;
+  bool singleton;
+  uint32_t n;
+  bool count;
+  const ractor_c_class *in_c; /* NULL for most */
+  struct RClass *own;         /* the module with the methods that a Ractor's VM has in place of these, or NULL */
+  bool of_own;
+};
 
 static mrb_value
 try_code(mrb_state *mrb, void *proc)
@@ -761,7 +801,7 @@ unshareable_var(mrb_state *mrb, mrb_sym name, struct RClass *c)
 
 /* Writes how a method is made. */
 static void
-w_method(writer *w, struct RClass *c, mrb_sym name, mrb_method_t m, bool singleton)
+w_method(writer *w, struct RClass *c, mrb_sym name, mrb_method_t m, bool singleton, const ractor_c_class *in_c)
 {
   mrb_state *mrb = w_mrb(w);
   const struct RProc *p = MRB_METHOD_FUNC_P(m) ? NULL : MRB_METHOD_PROC(m);
@@ -802,6 +842,14 @@ w_method(writer *w, struct RClass *c, mrb_sym name, mrb_method_t m, bool singlet
     w_value(w, ivar);
     return;
   }
+  if (in_c && listed_p(singleton ? in_c->class_methods : in_c->methods, name_of(mrb, name))) {
+    /* the same function in each VM; what it may be called with goes along */
+    uint32_t flags = m.flags;
+    w_u8(w, M_C);
+    w_bytes(w, &f, sizeof(f));
+    w_bytes(w, &flags, sizeof(flags));
+    return;
+  }
   mrb_sym alias = builtin_method(mrb, c, f);
   if (alias) {
     w_u8(w, M_ALIAS);
@@ -829,6 +877,22 @@ method_each(mrb_state *mrb, mrb_sym name, mrb_method_t m, void *ud)
 {
   struct methods *s = ud;
   if (comes_with_class_p(mrb, s->c, name, m, s->singleton)) return 0;
+  if (s->own && !s->of_own) {
+    struct RClass *k = s->own;
+    mrb_method_t mine = mrb_method_search_vm(mrb, &k, name);
+    if (!MRB_METHOD_UNDEF_P(mine) && k == s->own) {
+      if (!MRB_METHOD_CFUNC_P(m)) return 0;
+      if (!s->count) {
+        int ai = mrb_gc_arena_save(mrb);
+        w_sym(s->w, mrb_intern_cstr(mrb, join(mrb, name_of(mrb, name), "_in_", "c")));
+        w_u32(s->w, m.flags & MRB_METHOD_VISIBILITY_MASK);
+        w_method(s->w, s->c, name, m, s->singleton, s->in_c);
+        mrb_gc_arena_restore(mrb, ai);
+      }
+      s->n += s->count;
+      return 0;
+    }
+  }
   if (s->count) {
     s->n++;
     return 0;
@@ -836,7 +900,7 @@ method_each(mrb_state *mrb, mrb_sym name, mrb_method_t m, void *ud)
   int ai = mrb_gc_arena_save(mrb);
   w_sym(s->w, name);
   w_u32(s->w, m.flags & MRB_METHOD_VISIBILITY_MASK);
-  w_method(s->w, s->c, name, m, s->singleton);
+  w_method(s->w, s->c, name, m, s->singleton, s->in_c);
   mrb_gc_arena_restore(mrb, ai);
   return 0;
 }
@@ -866,11 +930,21 @@ w_methods(writer *w, struct RClass *c, bool singleton)
   }
   w_new(w, before);
   w_new(w, after);
-  struct methods s = { w, c, singleton, 0, true };
-  mrb_mt_foreach(mrb, own, method_each, &s);
-  w_u32(w, s.n);
-  s.count = false;
-  mrb_mt_foreach(mrb, own, method_each, &s);
+  struct methods s = { .w = w, .c = c, .singleton = singleton, .count = true };
+  int listed = c_class_at(path_of(mrb, attached(mrb, c)));
+  if (listed >= 0) {
+    s.in_c = c_classes[listed].c;
+    const char *from = singleton ? s.in_c->own_class_methods : s.in_c->own;
+    if (from) s.own = ractor_class_find(mrb, from);
+  }
+  for (int pass = 0; pass < 2; pass++) {
+    s.count = pass == 0;
+    s.of_own = false;
+    mrb_mt_foreach(mrb, own, method_each, &s);
+    s.of_own = true;
+    if (s.own) mrb_mt_foreach(mrb, s.own, method_each, &s);
+    if (pass == 0) w_u32(w, s.n);
+  }
 }
 
 struct names { mrb_value consts, ivars; };
@@ -905,6 +979,7 @@ class_body(writer *w, void *ud)
     }
     w_u8(w, mrb_nil_p(members) ? S_PATH : S_MEMBERS);
     w_value(w, mrb_obj_value(super ? super : mrb->object_class));
+    w_u8(w, MRB_INSTANCE_TT(c));
     if (!mrb_nil_p(members)) {
       w_u8(w, own_members);
       w_new(w, mrb_ary_new_from_values(mrb, RARRAY_LEN(members), RARRAY_PTR(members)));
@@ -939,11 +1014,35 @@ class_body(writer *w, void *ud)
   w_u8(w, 0);
 }
 
+static int
+stamp_method(mrb_state *mrb, mrb_sym name, mrb_method_t m, void *ud)
+{
+  (void)mrb;
+  uint32_t *sum = ud;
+  uintptr_t p = MRB_METHOD_FUNC_P(m) ? (uintptr_t)MRB_METHOD_FUNC(m) : (uintptr_t)MRB_METHOD_PROC(m);
+  *sum = (*sum ^ (uint32_t)name ^ (uint32_t)(p >> 3)) * 16777619u;
+  return 0;
+}
+
+/* Whether a class of c_classes is still as it was when it was exported last: each Ractor.new of the main one asks. */
+static bool
+as_exported_p(mrb_state *mrb, const char *path, struct RClass *c)
+{
+  int i = ractor_vm_now->main ? c_class_at(path) : -1;
+  if (i < 0) return false;
+  uint32_t sum = 2166136261u;
+  mrb_mt_foreach(mrb, c, stamp_method, &sum);
+  mrb_mt_foreach(mrb, c->c, stamp_method, &sum);
+  if (sum == c_classes[i].stamp) return true;
+  c_classes[i].stamp = sum;
+  return false;
+}
+
 void
 ractor_class_export(mrb_state *mrb, struct RClass *c)
 {
   const char *path = path_of(mrb, c);
-  if (ractor_builtin_p(mrb, path) || !export_due(mrb, path)) return;
+  if (ractor_builtin_p(mrb, path) || !export_due(mrb, path) || as_exported_p(mrb, path, c)) return;
   export_put(mrb, path, ractor_message_build(mrb, false, class_body, c));
 }
 
@@ -1047,7 +1146,7 @@ patch_body(writer *w, void *ud)
   w_value(w, mrb_obj_value(k->c));
   w_sym(w, k->name);
   w_u32(w, k->m.flags & MRB_METHOD_VISIBILITY_MASK);
-  w_method(w, k->c, k->name, k->m, false);
+  w_method(w, k->c, k->name, k->m, false, NULL);
 }
 
 static void
@@ -1086,6 +1185,17 @@ r_method(reader *r, struct RClass *c, mrb_sym name, uint32_t visibility)
     p = mrb_proc_new_cfunc_with_env(mrb, kind == M_READER ? mrb_attr_reader : mrb_attr_writer, 1, &ivar);
     mrb_proc_set_cfunc_aspec(p, kind == M_READER ? MRB_ARGS_NONE() : MRB_ARGS_REQ(1));
     break;
+  }
+  case M_C: {
+    mrb_func_t f;
+    uint32_t flags;
+    memcpy(&f, r_bytes(r, sizeof(f)), sizeof(f));
+    memcpy(&flags, r_bytes(r, sizeof(flags)), sizeof(flags));
+    MRB_METHOD_FROM_FUNC(m, f);
+    m.flags = flags;
+    c->frozen = 0;
+    mrb_define_method_raw(mrb, c, name, m);
+    return;
   }
   case M_ALIAS:
     mrb_define_alias_id(mrb, c, name, r_sym(r));
@@ -1144,6 +1254,7 @@ r_class_made(reader *r, uint8_t kind, struct RClass *outer, mrb_sym name, struct
   }
   uint8_t super_kind = r_u8(r);
   struct RClass *super = mrb_class_ptr(r_value(r));
+  enum mrb_vtype makes = (enum mrb_vtype)r_u8(r);
   outer->frozen = 0; /* reading it may have come by here */
   if (super_kind == S_MEMBERS) {
     bool own = r_u8(r);
@@ -1158,7 +1269,9 @@ r_class_made(reader *r, uint8_t kind, struct RClass *outer, mrb_sym name, struct
     }
   }
   if (have) return have;
-  return nameless ? mrb_class_new(mrb, super) : mrb_define_class_under_id(mrb, outer, name, super);
+  struct RClass *c = nameless ? mrb_class_new(mrb, super) : mrb_define_class_under_id(mrb, outer, name, super);
+  if (makes == MRB_TT_CDATA) MRB_SET_INSTANCE_TT(c, makes); /* its methods in C look for that */
+  return c;
 }
 
 static mrb_value

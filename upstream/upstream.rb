@@ -14,14 +14,30 @@ module Upstream
     Source.new('ractor-pipeline', 'https://github.com/ko1/ractor-pipeline', 'e0dfbdc394ef2bdb8b11afbc6270a346decefa0d', 'RACTOR_PIPELINE_DIR')
   ].to_h { |gem| [gem.name, gem] }.freeze
 
-  # What spec.rbfiles takes: these files of the gem's lib/, in this order. Each may ask for the others with
-  # require_relative, which has nothing left to do here.
-  def self.rbfiles(name, files, directory)
-    lib = "#{find(SOURCES.fetch(name), directory)}/lib"
+  # Builds these files of the gem's lib/ into the gem of spec, in this order. Each may ask for the others with
+  # require_relative, and they are there already: so the files run with an object of their own for self (upstream.c),
+  # which answers that, and not with the main object of the program.
+  def self.build(spec, name, files)
+    lib = "#{find(SOURCES.fetch(name), spec.build.gem_clone_dir)}/lib"
     missing = files.reject { |file| File.file?("#{lib}/#{file}") }
     raise "picoruby-ractor: no #{missing.join(', ')} in #{lib}" unless missing.empty?
 
-    ["#{__dir__}/before.rb", *files.map { |file| "#{lib}/#{file}" }, "#{__dir__}/after.rb"]
+    paths = files.map { |file| "#{lib}/#{file}" }
+    # the list of what the build can do reads them too (picoruby-ractor/capabilities)
+    spec.define_singleton_method(:ractor_rbfiles) { paths }
+    gen = "#{spec.build_dir}/gen"
+    code = "#{gen}/upstream_code.c"
+    spec.objs << spec.objfile("#{gen}/upstream_code")
+    spec.cc.define_rules(gen, gen)
+    spec.cc.include_paths << "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/include"
+    Rake::FileTask.define_task code => [spec.build.mrbcfile, __FILE__, "#{__dir__}/upstream.c", *paths] do
+      FileUtils.mkdir_p gen
+      File.open(code, 'w') do |f|
+        spec.mrbc.run f, paths, 'upstream_code', cdump: false
+        f.puts "#define UPSTREAM_INIT mrb_#{spec.funcname}_gem_init", "#define UPSTREAM_FINAL mrb_#{spec.funcname}_gem_final"
+        f.puts File.read("#{__dir__}/upstream.c")
+      end
+    end
   end
 
   # The directory that the variable names, or that of the download

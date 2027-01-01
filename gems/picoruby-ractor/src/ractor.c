@@ -1314,9 +1314,7 @@ mrb_picoruby_ractor_gem_init(mrb_state *mrb)
   mrb_define_method_id(mrb, p, MRB_SYM(inspect), port_inspect, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, p, MRB_SYM(to_s), port_inspect, MRB_ARGS_NONE());
 
-#if RACTOR_SHARE
-  ractor_region_init(mrb, r);
-#endif
+  ractor_table_init(mrb, r);
 
   if (!main) {
     mrb_define_method_id(mrb, mrb->module_class, MRB_SYM(const_missing), ractor_const_missing, MRB_ARGS_REQ(1));

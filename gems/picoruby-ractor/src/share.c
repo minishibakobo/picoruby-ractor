@@ -1,6 +1,7 @@
 /* Shared objects and shareable values. */
 #include "internal.h"
 #include <mruby/range.h>
+#include <task.h>
 
 /* ---- shared objects ---- */
 
@@ -226,7 +227,7 @@ static void
 walk_value(struct walk *s, mrb_value v)
 {
   mrb_state *mrb = s->mrb;
-  if (!s->ok || mrb_immediate_p(v) || MRB_SHARED_CONTENTS_P(mrb_basic_ptr(v))) return;
+  if (!s->ok || mrb_immediate_p(v)) return;
   switch (mrb_type(v)) {
   case MRB_TT_FLOAT: case MRB_TT_INTEGER: case MRB_TT_BIGINT: case MRB_TT_RATIONAL: case MRB_TT_COMPLEX:
   case MRB_TT_CLASS: case MRB_TT_MODULE:
@@ -242,7 +243,7 @@ walk_value(struct walk *s, mrb_value v)
     mrb_obj_freeze(mrb, v);
     return;
   case MRB_TT_CDATA:
-    if (ractor_shared_ptr(v) == NULL) walk_fail(s, v);
+    if (ractor_shared_ptr(v) == NULL && ractor_table_ptr(v, &(uint64_t){ 0 }) == NULL) walk_fail(s, v);
     return;
   case MRB_TT_STRING: case MRB_TT_ARRAY: case MRB_TT_HASH: case MRB_TT_OBJECT: case MRB_TT_EXCEPTION:
   case MRB_TT_RANGE: case MRB_TT_STRUCT: case MRB_TT_SET:
@@ -304,12 +305,6 @@ mrb_value
 ractor_make_shareable(mrb_state *mrb, mrb_value v)
 {
   walk(mrb, v, true);
-#if RACTOR_SHARE
-  ractor_probe known = { 0 };
-  ractor_shared *in;
-  ractor_region_place(mrb, &known, v, &in);
-  ractor_free(known.tab);
-#endif
   return v;
 }
 
@@ -374,9 +369,9 @@ ractor_mark_moved(mrb_state *mrb, mrb_value v)
     return;
   }
   enum mrb_vtype tt = MRB_TT_OBJECT;
-#if defined(MRB_NO_BOXING) && !defined(RACTOR_TYPES_FROM_OBJECTS)
-  /* a reference carries the type too, and one that ractor_moved_from_stack does not reach has to find an empty object
-     of that kind */
+#ifdef MRB_NO_BOXING
+  /* a reference carries the type too, and one that ractor_moved_from_references does not reach has to find an empty
+     object of that kind */
   tt = o->tt;
 #endif
   memset((uint8_t *)o + sizeof(struct RBasic), 0, sizeof(struct RArray) - sizeof(struct RBasic));
@@ -389,25 +384,131 @@ ractor_mark_moved(mrb_state *mrb, mrb_value v)
   mrb_write_barrier(mrb, o);
 }
 
-/* After the objects of a message were marked. For a build with g.ractor moved: :fast. With MRB_NO_BOXING every
- * mrb_value carries the type beside the pointer, and C code goes by that one: to "+" a moved String would be an empty
- * String. The values that the running frames hold, the local variables above all, become plain objects here, which C
- * code refuses with a TypeError as it does where the type is in the object. One in an Array, an instance variable or a
- * block that was kept stays of its kind, and empty. */
-void
-ractor_moved_from_stack(mrb_state *mrb)
+/* ---- the references to what was moved, with MRB_NO_BOXING ----
+ *
+ * There every mrb_value carries the type beside the pointer, and C code goes by that one: to "+" a moved String would
+ * be an empty String. So each reference that is left becomes one to a plain object, which C code refuses with a
+ * TypeError. Where the type is in the object (MRB_WORD_BOXING, what PicoRuby's own builds for boards and for the host
+ * have) there is nothing to do, and a move costs nothing for it. */
+#ifdef MRB_NO_BOXING
+
+static bool
+stale_p(mrb_value v, struct RClass *moved)
 {
-#if defined(MRB_NO_BOXING) && !defined(RACTOR_TYPES_FROM_OBJECTS)
-  struct RClass *moved = mrb_class_get_under(mrb, mrb_class_get(mrb, "Ractor"), "MovedObject");
-  for (struct mrb_context *c = mrb->c; c; c = c->prev) {
+  return !mrb_immediate_p(v) && v.tt != MRB_TT_OBJECT && mrb_basic_ptr(v)->c == moved;
+}
+
+static void
+correct(mrb_value *p, mrb_int n, struct RClass *moved)
+{
+  for (mrb_int i = 0; i < n; i++) {
+    if (stale_p(p[i], moved)) p[i].tt = MRB_TT_OBJECT;
+  }
+}
+
+static void
+correct_stacks(struct mrb_context *c, struct RClass *moved)
+{
+  for (; c; c = c->prev) {
     if (c->stbase == NULL || c->ci == NULL) continue;
     /* what the GC marks of a stack */
     mrb_value *end = c->ci->stack + mrb_ci_nregs(c->ci);
     if (end > c->stend) end = c->stend;
-    for (mrb_value *p = c->stbase; p < end; p++) {
-      if (!mrb_immediate_p(*p) && mrb_basic_ptr(*p)->c == moved) p->tt = MRB_TT_OBJECT;
+    correct(c->stbase, end - c->stbase, moved);
+  }
+}
+
+#ifdef RACTOR_MOVES_CHECKED
+
+struct holder { struct RClass *moved; mrb_value of; };
+
+static int
+correct_ivar(mrb_state *mrb, mrb_sym name, mrb_value v, void *ud)
+{
+  struct holder *h = ud;
+  if (!stale_p(v, h->moved)) return 0;
+  v.tt = MRB_TT_OBJECT;
+  mrb_obj_iv_set_force(mrb, mrb_obj_ptr(h->of), name, v); /* the name is there: nothing grows */
+  return 0;
+}
+
+static int
+correct_pair(mrb_state *mrb, mrb_value key, mrb_value v, void *ud)
+{
+  struct holder *h = ud;
+  if (!stale_p(v, h->moved)) return 0;
+  /* to find the place again must not run methods of the program: #hash and #eql? of its own classes */
+  if (!mrb_immediate_p(key) && !mrb_string_p(key) && !(RHASH(h->of)->flags & MRB_HASH_COMPARE_BY_IDENTITY)) return 0;
+  v.tt = MRB_TT_OBJECT;
+  struct RBasic *o = mrb_basic_ptr(h->of);
+  unsigned int frozen = o->frozen;
+  o->frozen = 0;
+  mrb_hash_set(mrb, h->of, key, v); /* the key is there: only the value changes */
+  o->frozen = frozen;
+  return 0;
+}
+
+static int
+correct_object(mrb_state *mrb, struct RBasic *o, void *ud)
+{
+  struct holder *h = ud;
+  if (o->c == h->moved) return MRB_EACH_OBJ_OK;
+  h->of = mrb_obj_value(o);
+  switch (o->tt) {
+  case MRB_TT_ARRAY: case MRB_TT_STRUCT:
+    correct(RARRAY_PTR(h->of), RARRAY_LEN(h->of), h->moved);
+    break;
+  case MRB_TT_HASH:
+    mrb_hash_foreach(mrb, (struct RHash *)o, correct_pair, h);
+    mrb_iv_foreach(mrb, h->of, correct_ivar, h);
+    break;
+  case MRB_TT_OBJECT: case MRB_TT_CDATA: case MRB_TT_EXCEPTION:
+  case MRB_TT_CLASS: case MRB_TT_MODULE: case MRB_TT_SCLASS:
+    mrb_iv_foreach(mrb, h->of, correct_ivar, h);
+    break;
+  case MRB_TT_RANGE: {
+    struct RRange *r = (struct RRange *)o;
+    if (r->edges == NULL) break; /* Range.allocate */
+    correct(&RANGE_BEG(r), 1, h->moved);
+    correct(&RANGE_END(r), 1, h->moved);
+    break;
+  }
+  case MRB_TT_ENV: {
+    struct REnv *e = (struct REnv *)o;
+    if (e->cxt == NULL && e->stack) correct(e->stack, MRB_ENV_LEN(e), h->moved);
+    break;
+  }
+  case MRB_TT_FIBER:
+    if (((struct RFiber *)o)->cxt) correct_stacks(((struct RFiber *)o)->cxt, h->moved);
+    break;
+  default:
+    break;
+  }
+  return MRB_EACH_OBJ_OK;
+}
+#endif
+#endif
+
+/* After the objects of a message were marked. With g.ractor moved: :fast only what the running frames hold is looked
+ * at, the local variables above all: a reference elsewhere finds an empty object of its kind. :checked looks at all
+ * that the VM holds, but for the keys of a Hash, the members of a Set, and a Hash whose keys are of other classes than
+ * the builtin ones. */
+void
+ractor_moved_from_references(mrb_state *mrb)
+{
+#ifdef MRB_NO_BOXING
+  struct RClass *moved = mrb_class_get_under(mrb, mrb_class_get(mrb, "Ractor"), "MovedObject");
+  correct_stacks(mrb->c, moved);
+#ifdef RACTOR_MOVES_CHECKED
+  struct holder h = { .moved = moved };
+  for (int q = 0; q < 4; q++) {
+    for (mrb_task *t = mrb->task.queues[q]; t; t = t->next) {
+      correct(&t->result, 1, moved);
+      correct_stacks(&t->c, moved);
     }
   }
+  mrb_gc_each_live_object(mrb, correct_object, &h);
+#endif
 #else
   (void)mrb;
 #endif

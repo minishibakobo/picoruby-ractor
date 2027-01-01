@@ -14,59 +14,35 @@
 #include <mruby/error.h>
 #include <mruby/io.h>
 #include <mruby/presym.h>
+#include <mruby/proc.h>
 #include <mruby/string.h>
 #include <mruby/variable.h>
 #include <ractor.h>
 
-#include "../include/one_for_each_vm.h"
-#undef picorb_scheduler_service_add
-#undef picorb_scheduler_service_remove
-
 extern struct mrb_data_type mrb_io_type;
 
-/* ---- what picoruby-socket keeps for each VM ---- */
+/* ---- the classes of picoruby-socket ---- */
 
-struct ractor_socket_statics *
-ractor_socket_statics(void)
-{
-  static struct ractor_socket_statics of_main;
-  static RACTOR_THREAD_LOCAL struct ractor_socket_statics others; /* written by an init, never used */
-  return ractor_main_vm_p() ? &of_main : &others;
-}
+/* Their methods in C that keep nothing in static variables. __wait_add, __wait_delete and __wait_parkable? are not
+ * here: they belong to the table of the main VM's tasks that wait, and a Ractor waits by Ractor.__wait_fd. */
+static const ractor_c_class classes[] = {
+  { "BasicSocket", "__rbuf_size __rbuf_index __rbuf_fill",
+    "__peername __sockname __ready? __shutdown __setsockopt __getsockopt __int_bytes __address_family __bytes_int "
+    "__unix_sockname __unix_peername", "Ractor::Sockets", NULL },
+  { "Socket", NULL, "gethostname", NULL, NULL },
+  { "TCPSocket", NULL, "__connect", NULL, "Ractor::Connects" },
+  { "TCPServer", NULL, "__listen __accept", NULL, NULL },
+  { "UDPSocket", NULL, "__socket __bind __connect __send __recvfrom", NULL, NULL },
+  { "UNIXSocket", NULL, "__connect __socketpair", NULL, NULL },
+  { "UNIXServer", NULL, "__listen __accept", NULL, NULL },
+  { "SSLContext", "initialize ca_file= set_ca set_ca_pem cert_file= set_cert set_cert_pem key_file= set_key set_key_pem "
+    "verify_mode= verify_mode", NULL, NULL, NULL },
+  { "SSLSocket", "initialize connect readpartial send read_nonblock close closed? ready? remote_host remote_port",
+    "open", NULL, NULL }
+};
 
-void picorb_scheduler_service_add(mrb_state *mrb, void (*fn)(mrb_state *mrb, void *ud), void *ud);
-void picorb_scheduler_service_remove(mrb_state *mrb, void (*fn)(mrb_state *mrb, void *ud), void *ud);
-
-static mrb_value
-yes(mrb_state *mrb, mrb_value self)
-{
-  (void)mrb; (void)self;
-  return mrb_true_value();
-}
-
-/* Called from the C init of picoruby-socket. Its Ruby files, which are read right after, ask Machine.posix?, and the
- * VM of a Ractor has no picoruby-machine: a stand-in is there until this gem's own init. */
-static RACTOR_THREAD_LOCAL bool stand_in;
-
-void
-ractor_socket_service_add(mrb_state *mrb, void (*fn)(mrb_state *mrb, void *ud), void *ud)
-{
-  if (ractor_main_vm_p()) {
-    picorb_scheduler_service_add(mrb, fn, ud);
-    return;
-  }
-  stand_in = !mrb_const_defined_at(mrb, mrb_obj_value(mrb->object_class), MRB_SYM(Machine));
-  if (stand_in) {
-    struct RClass *machine = mrb_define_class_id(mrb, MRB_SYM(Machine), mrb->object_class);
-    mrb_define_class_method_id(mrb, machine, MRB_SYM_Q(posix), yes, MRB_ARGS_NONE());
-  }
-}
-
-void
-ractor_socket_service_remove(mrb_state *mrb, void (*fn)(mrb_state *mrb, void *ud), void *ud)
-{
-  if (ractor_main_vm_p()) picorb_scheduler_service_remove(mrb, fn, ud);
-}
+/* IO has these from picoruby-socket too. Written once, by the main VM's init, before there is a Ractor. */
+static mrb_method_t io_methods[2];
 
 /* ---- moving an IO ---- */
 
@@ -190,8 +166,22 @@ connect_end(mrb_state *mrb, mrb_value klass)
 void
 mrb_picoruby_ractor_socket_gem_init(mrb_state *mrb)
 {
-  if (ractor_main_vm_p()) ractor_movable_add(&io_movable);
-  else if (stand_in) mrb_const_remove(mrb, mrb_obj_value(mrb->object_class), MRB_SYM(Machine));
+  const mrb_sym names[] = { MRB_SYM_Q(nonblock), MRB_SYM_E(nonblock) };
+  if (ractor_main_vm_p()) {
+    ractor_movable_add(&io_movable);
+    ractor_c_classes_add(classes, (int)(sizeof(classes) / sizeof(classes[0])));
+    for (int i = 0; i < 2; i++) {
+      struct RClass *io = mrb_class_get_id(mrb, MRB_SYM(IO));
+      io_methods[i] = mrb_method_search_vm(mrb, &io, names[i]);
+    }
+  }
+  else {
+    for (int i = 0; i < 2; i++) {
+      if (!MRB_METHOD_UNDEF_P(io_methods[i]) && MRB_METHOD_FUNC_P(io_methods[i])) {
+        mrb_define_method_raw(mrb, mrb_class_get_id(mrb, MRB_SYM(IO)), names[i], io_methods[i]);
+      }
+    }
+  }
   struct RClass *r = mrb_class_get_id(mrb, MRB_SYM(Ractor));
   mrb_define_class_method_id(mrb, r, MRB_SYM(__connect_begin), connect_begin, MRB_ARGS_REQ(2));
   mrb_define_class_method_id(mrb, r, MRB_SYM(__connect_end), connect_end, MRB_ARGS_REQ(1));

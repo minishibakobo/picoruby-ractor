@@ -1,5 +1,6 @@
 /* posix port: pthreads. */
 #define _GNU_SOURCE
+#include <task_hal.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -311,8 +312,6 @@ ractor_hal_share_vm_allocator(void)
 }
 
 /* mruby-task keeps a list of the VMs itself here. */
-void mrb_hal_task_init(struct mrb_state *mrb);
-void mrb_hal_task_final(struct mrb_state *mrb);
 void ractor_hal_tick_start(struct mrb_state *mrb) { mrb_hal_task_init(mrb); }
 void ractor_hal_tick_stop(struct mrb_state *mrb) { mrb_hal_task_final(mrb); }
 

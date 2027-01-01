@@ -132,8 +132,8 @@ class Ractor
   #
   # Raises Ractor::Error when something in it can not be shareable, as an IO.
   #
-  # Unlike CRuby, a shareable object is still copied each time that it goes to another Ractor, unless the build shares the
-  # contents of big ones (RACTOR_SHARE).
+  # Unlike CRuby, a shareable Hash, Array or object is still copied each time that it goes to another Ractor. The bytes of a
+  # frozen String of 1 KB or more are not: all Ractors read them in one place. Ractor::Table does that for Hashes and Arrays.
   def self.make_shareable(obj, copy: false)
     __freeze(copy ? __copy(obj) : obj)
   end
@@ -368,7 +368,8 @@ class Ractor
   #
   # Whether a Ractor of this build, other than the main one, can use a gem or a feature. A gem goes by its name without
   # <tt>picoruby-</tt> or <tt>mruby-</tt>. There are also <tt>:thread</tt>, <tt>:file</tt>, <tt>:parallel</tt> (Ractors
-  # run at the same time), <tt>:frozen_sharing</tt> and <tt>:checked_moves</tt>. A name that is not known is +false+.
+  # run at the same time), <tt>:table</tt> (Ractor::Table),
+  # <tt>:frozen_sharing</tt> and <tt>:checked_moves</tt>. A name that is not known is +false+.
   #
   #   Ractor.new { Ractor.supports?(:socket) ? TCPSocket.new("127.0.0.1", 80) : nil }
   #
@@ -503,6 +504,125 @@ class Ractor
     #   port.inspect -> string
     #
     # The number of the port and that of its Ractor. Also as +to_s+.
+  end
+
+  # A Hash or an Array that all Ractors read in one place. To send it costs the same however big it is, and many Ractors that
+  # hold it take the memory once.
+  #
+  #   PRICES = Ractor::Table.new({ "apple" => { "yen" => 120, "tags" => ["red"] } })
+  #   Ractor.new(PRICES) { |t| t["apple"]["yen"] }.value   # => 120
+  #
+  # Ractor::Table.new reads the object once and leaves it as it is; the table never changes. In it can be Hashes, Arrays,
+  # Strings, Symbols, Integers, Floats, +true+, +false+ and +nil+, and as keys all of these but Hashes and Arrays. Anything
+  # else raises Ractor::Error.
+  #
+  # It is not a Hash: what is asked for becomes an object then, and a Hash or Array inside is a Ractor::Table again. #to_h and
+  # #to_a make ordinary ones of it, for a method that wants one.
+  #
+  # CRuby has no such class. There a Hash from Ractor.make_shareable does the same.
+  class Table
+    include Enumerable
+
+    ##
+    # :singleton-method: new
+    # :call-seq:
+    #   Ractor::Table.new(hash_or_array) -> table
+
+    ##
+    # :method: []
+    # :call-seq:
+    #   table[key_or_index] -> object or nil
+
+    ##
+    # :method: key?
+    # :call-seq:
+    #   table.key?(key) -> true or false
+    #
+    # Whether the key, or in an Array the index, is there.
+
+    ##
+    # :method: size
+    # :call-seq:
+    #   table.size -> integer
+
+    ##
+    # :method: hash?
+    # :call-seq:
+    #   table.hash? -> true or false
+    #
+    # Whether it was made from a Hash, not an Array.
+
+    alias length size
+
+    # call-seq:
+    #   table.fetch(key) -> object
+    #   table.fetch(key, default) -> object
+    #   table.fetch(key) { |key| ... } -> object
+    def fetch(key, *default)
+      return self[key] if key?(key)
+      return yield(key) if block_given?
+      return default[0] unless default.empty?
+
+      raise hash? ? KeyError : IndexError, "#{hash? ? "key" : "index"} not found: #{key.inspect}"
+    end
+
+    # call-seq:
+    #   table.dig(key, ...) -> object or nil
+    def dig(key, *rest)
+      found = self[key]
+      found.nil? || rest.empty? ? found : found.dig(*rest)
+    end
+
+    # call-seq:
+    #   table.each { |key, value| ... } -> table
+    #   table.each { |element| ... } -> table
+    def each
+      return to_enum(:each) unless block_given?
+
+      i = 0
+      n = size
+      if hash?
+        while i < n
+          yield [__key_at(i), __value_at(i)]
+          i += 1
+        end
+      else
+        while i < n
+          yield self[i]
+          i += 1
+        end
+      end
+      self
+    end
+
+    # call-seq:
+    #   table.keys -> array
+    def keys = (0...size).map { |i| __key_at(i) }
+
+    # call-seq:
+    #   table.values -> array
+    def values = hash? ? (0...size).map { |i| __value_at(i) } : to_enum(:each).to_a
+
+    # call-seq:
+    #   table.empty? -> true or false
+    def empty? = size == 0
+
+    # call-seq:
+    #   table.to_h -> hash
+    #
+    # A Hash with ordinary objects all the way down, which the program can change.
+    def to_h = hash? ? __copy : super
+
+    # call-seq:
+    #   table.to_a -> array
+    #
+    # An Array with ordinary objects all the way down. Of a Hash, its pairs.
+    def to_a = hash? ? __copy.to_a : __copy
+
+    # call-seq:
+    #   table.inspect -> string
+    def inspect = "#<Ractor::Table #{__copy.inspect}>"
+    alias to_s inspect
   end
 
   # What is left of an object that was moved to another Ractor: every method raises Ractor::MovedError.

@@ -511,8 +511,8 @@ class RactorTest < Picotest::Test
     end.value
     assert_equal [Errno::EXDEV, Errno::EDOM, NameError, Errno::ERANGE], [raised.class, made, named, nested]
     assert_equal Errno::EXDEV::Errno, raised.errno
-    # what it makes is as closed to changes as what was there
-    open = Ractor.new { [Errno, Errno::EXDEV, SystemCallError.new("x", Errno::EDOM::Errno).class].reject(&:frozen?) }.value
+    # mruby-errno makes these classes when they are asked for, so Errno stays open; the rest is closed to changes
+    open = Ractor.new { [SystemCallError, StandardError, Comparable].reject(&:frozen?) }.value
     assert_equal [], open
   end
 

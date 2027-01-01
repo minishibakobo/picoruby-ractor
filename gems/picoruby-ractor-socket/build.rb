@@ -1,12 +1,7 @@
 # For the build config:  conf.gem(core: 'picoruby-socket', &RACTOR_SOCKET)
 #
-# picoruby-socket keeps the table of the tasks that wait in static variables, for one VM. Its source stays as it
-# is: a header that comes before it gives the VM of each Ractor variables of its own (include/one_for_each_vm.h).
-# It is also what needs OpenSSL, for SSLSocket.
+# picoruby-socket needs OpenSSL, for SSLSocket: this finds it. The gem itself is built as it is.
 RACTOR_SOCKET = lambda do |spec|
-  spec.cc.flags << "-include #{__dir__}/include/one_for_each_vm.h"
-  def spec.ractor_safe? = true
-
   # the picoruby command is linked with the options of the build alone, not with those of its gems
   linker = spec.build.linker
   linker.libraries << 'ssl' << 'crypto'

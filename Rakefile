@@ -14,10 +14,10 @@ BUILDS = {
   'own-vm' => { 'RACTOR_VMS' => '0' },
   'one-vm' => { 'RACTOR_VMS' => '1' },
   'fast-moves' => { 'RACTOR_MOVED' => 'fast' },
+  'word' => { 'RACTOR_BOXING' => 'word' },
   'web' => { 'RACTOR_WEB' => '1' },
   'web-tasks' => { 'RACTOR_WEB' => 'tasks' }, # without the gem of examples/picobrick-ractor
-  'share' => { 'RACTOR_SHARE' => '1' }, # needs patches/mruby-shared-contents.patch in mruby
-  'bits32' => { 'RACTOR_BITS' => '32', 'RACTOR_ALLOC' => 'estalloc', 'RACTOR_VMS' => '1', 'RACTOR_HEAP_BYTES' => '196608' },
+  'bits32' => { 'RACTOR_BITS' => '32', 'RACTOR_ALLOC' => 'estalloc', 'RACTOR_VMS' => '1' },
   'asan' => { 'RACTOR_VMS' => '2', 'RACTOR_SANITIZE' => 'address,undefined' },
   'tsan' => { 'RACTOR_VMS' => '2', 'RACTOR_WEB' => '1', 'RACTOR_SANITIZE' => 'thread' },
   # without MRB_DEBUG mruby runs the GC where an object is made, but not where memory grows
@@ -36,6 +36,7 @@ def tests(name)
   puts "== #{name}"
   sh 'sh', 'test/run.sh', pico
   sh 'ruby', 'test/moved.rb', pico
+  sh 'ruby', 'test/untouched.rb', PICORUBY, name
 end
 
 def each_test(name, seconds)
@@ -56,7 +57,7 @@ namespace :quality do
   task(:test) { tests('ractor') }
 
   desc 'The tests with other settings of the VMs and of moves, with sockets and with 32 bits (needs gcc-multilib)'
-  task(:settings) { %w[own-vm one-vm fast-moves web bits32].each { |name| tests(name) } }
+  task(:settings) { %w[own-vm one-vm fast-moves word web bits32].each { |name| tests(name) } }
 
   desc 'The tests where Ractors read frozen contents in one place (needs patches/mruby-shared-contents.patch in PICORUBY)'
   task(:share) { tests('share') }
@@ -101,7 +102,7 @@ namespace :speed do
   task(:compare) { sh 'ruby', 'bench/compare.rb', "cruby=#{CRUBY} -W0", "picoruby=#{build('ractor')}" }
 
   desc 'Programs without Ractors and with them'
-  task(:worth) { sh 'ruby', 'bench/worth/run.rb', build('ractor'), '5' }
+  task(:worth) { sh 'ruby', 'bench/worth/run.rb', build('web'), '5' }
 
   desc 'Fiber, Task and Ractor beside each other'
   task which: OUT do
@@ -109,10 +110,10 @@ namespace :speed do
     sh 'ruby', 'bench/which_table.rb', "#{OUT}/which"
   end
 
-  desc 'What it costs to hand frozen contents over, copied and next to CRuby (RACTOR_SHARE=1 for a build that shares them)'
+  desc 'What it costs to hand frozen contents over, copied and as a Ractor::Table, next to CRuby'
   task :share do
     sh CRUBY, 'bench/share.rb'
-    sh build(ENV['RACTOR_SHARE'] == '1' ? 'share' : 'ractor'), 'bench/share.rb'
+    sh build('ractor'), 'bench/share.rb'
   end
 
   desc 'fib(30) four times on wasm, in turn and by 4 Ractors (needs emcc in PATH)'

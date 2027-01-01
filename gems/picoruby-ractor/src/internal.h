@@ -79,7 +79,6 @@ bool ractor_ended_p(ractor *r);
 void ractor_end(ractor *r, ractor_message *result, bool failed);
 
 /* mruby-task: whether the running task is inside a block that a C function called, and can not stop */
-mrb_bool mrb_task_across_c_boundary(mrb_state *mrb);
 
 /* guest.c: Ractors as tasks of so many VMs; 0 for a VM each */
 #ifndef RACTOR_VMS
@@ -117,47 +116,29 @@ static inline bool ractor_park_for_fd(mrb_state *mrb, int fd, bool w, int64_t d)
 static inline mrb_value *ractor_guest_storage(void) { return NULL; }
 #endif
 
-/* heap.c: a heap for each VM but the main one; 0 bytes for none */
-#ifndef RACTOR_HEAP_BYTES
-#define RACTOR_HEAP_BYTES 0
+/* table.c: what all VMs read in one place */
+#ifndef RACTOR_SHARED_BYTES_MIN
+#define RACTOR_SHARED_BYTES_MIN 1024 /* a shorter String is copied as fast */
 #endif
-typedef struct ractor_heap ractor_heap;
-#if RACTOR_HEAP_BYTES > 0
-ractor_heap *ractor_heap_open(void);
-void ractor_heap_close(ractor_heap *h);
-bool ractor_heap_has(const ractor_heap *h, const void *p);
-#else
-static inline ractor_heap *ractor_heap_open(void) { return NULL; }
-static inline void ractor_heap_close(ractor_heap *h) { (void)h; }
-static inline bool ractor_heap_has(const ractor_heap *h, const void *p) { (void)h; (void)p; return false; }
-#endif
-
-/* region.c: frozen Strings, Arrays and Hashes that all VMs read in one place; 0 for a copy in each VM */
-#ifndef RACTOR_SHARE
-#define RACTOR_SHARE 0
-#endif
-typedef struct ractor_probe {   /* what is known of the objects looked at, by address */
-  struct ractor_probed { void *obj; int is; size_t at; } *tab;
-  size_t n, cap;
-} ractor_probe;
-#if RACTOR_SHARE
-/* The object in a region that v is, and the region; v moves there first when it can and is worth it. NULL when v has to
- * be copied. Does not raise. */
-struct RBasic *ractor_region_place(mrb_state *mrb, ractor_probe *known, mrb_value v, ractor_shared **in);
-/* Before a reference into the region gets into this VM. Raises, or tells with error, when out of memory. */
-void ractor_region_hold(mrb_state *mrb, ractor_shared *s, mrb_bool *error);
-void ractor_region_init(mrb_state *mrb, struct RClass *ractor);
-#elif !defined(MRB_SHARED_CONTENTS_P)
-#define MRB_SHARED_CONTENTS_P(o) 0
-#endif
+/* The bytes of a frozen String, which it reads there itself from then on; NULL when it is to be copied. The caller has
+ * no reference of its own. */
+ractor_shared *ractor_bytes_of(mrb_state *mrb, mrb_value str);
+mrb_value ractor_bytes_string(mrb_state *mrb, ractor_shared *s);
+/* The table that v is a view of, and which part; NULL when it is none */
+ractor_shared *ractor_table_ptr(mrb_value v, uint64_t *at);
+mrb_value ractor_table_view(mrb_state *mrb, ractor_shared *s, uint64_t at);
+void ractor_table_init(mrb_state *mrb, struct RClass *ractor);
+void ractor_views_close(struct ractor_vm *vm); /* after mrb_close */
 
 /* What the gem keeps for each VM. The running thread's one is ractor_vm. */
 typedef struct ractor_vm {
   mrb_state *mrb;
-  ractor_heap *heap;             /* what mrb is in; NULL for the heap all share */
   struct ractor *self;           /* the Ractor this VM is; NULL while it has none yet */
   struct wrapper **wrappers;     /* the wrapper of each shared object, by address */
   size_t wrappers_n, wrappers_cap;
+  struct views *views;           /* of Ractor::Table (table.c), and the memory for more */
+  struct view *views_spare;
+  struct slab *views_slabs;
   struct guest *guest;           /* the task that runs, where Ractors share the VM */
   strmap imported;               /* what came from another Ractor, with the number of its version */
   bool refreshing;
@@ -165,7 +146,6 @@ typedef struct ractor_vm {
   strmap nameless;               /* the classes without a name that came here or went, by their number */
   strmap installed;              /* methods added to builtin classes here ("Object#fib") */
   strmap exported;               /* what this VM exported in the present round */
-  mrb_func_t errno_calls[3];     /* the methods of mruby-errno that may make a class (vm.c) */
   struct RObject *signal_raised; /* for ractor_again to raise */
   bool main;
 } ractor_vm;
@@ -230,15 +210,14 @@ void ractor_export_begin(void);
 char *ractor_class_path(mrb_state *mrb, struct RClass *c); /* its name between VMs; ractor_free it */
 
 /* share.c */
-/* Whether a move hands over the string's buffer instead of copying it: a buffer that is its alone, from the
- * heap that all VMs share. */
+/* Whether a move hands over the string's buffer instead of copying it: a buffer that is its alone. */
 static inline bool
 ractor_str_handover_p(struct RString *s)
 {
-  return !(s->flags & MRB_STR_TYPE_MASK) && s->as.heap.len >= 64 && !ractor_heap_has(ractor_vm_now->heap, s->as.heap.ptr);
+  return !(s->flags & MRB_STR_TYPE_MASK) && s->as.heap.len >= 64;
 }
 void ractor_mark_moved(mrb_state *mrb, mrb_value v);
-void ractor_moved_from_stack(mrb_state *mrb);
+void ractor_moved_from_references(mrb_state *mrb);
 const ractor_movable *ractor_movable_of(mrb_value v); /* NULL when v is not of such a kind */
 bool ractor_shareable_proc_p(mrb_state *mrb, mrb_value v);
 void ractor_shareable_proc_mark(mrb_state *mrb, mrb_value v);

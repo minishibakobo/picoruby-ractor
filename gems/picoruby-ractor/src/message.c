@@ -7,7 +7,7 @@
 
 enum tag {
   T_NIL, T_FALSE, T_TRUE, T_INT, T_FLOAT, T_SYM, T_STR, T_STR_MOVED, T_ARY, T_HASH, T_RANGE, T_OBJECT,
-  T_EXC, T_CLASS, T_SHARED, T_PROC, T_STRUCT, T_BIGINT, T_RATIONAL, T_COMPLEX, T_SET, T_SHARED_KEY, T_TIME, T_IVARS, T_MOVED_DATA, T_REGION, TAG_BACK,
+  T_EXC, T_CLASS, T_SHARED, T_PROC, T_STRUCT, T_BIGINT, T_RATIONAL, T_COMPLEX, T_SET, T_SHARED_KEY, T_TIME, T_IVARS, T_MOVED_DATA, T_STR_SHARED, T_TABLE, TAG_BACK,
   TAG_MASK = 0x3f, TAG_FROZEN = 0x40, TAG_AGAIN = 0x80
 };
 
@@ -41,7 +41,6 @@ struct writer {
   bool move, again;
   bool key;     /* the bytes are to be compared: nothing that eql? does not look at */
   int depth;
-  ractor_probe known; /* what can go to a region and what can not */
   mrb_value keep; /* what was made only to be written; see w_new */
 };
 
@@ -254,10 +253,16 @@ static void
 w_string(writer *w, mrb_value v, uint8_t frozen)
 {
   struct RString *s = mrb_str_ptr(v);
+  ractor_shared *bytes;
   uint32_t flags = s->flags & (w->key ? MRB_STR_ENCODING_MASK : MRB_STR_CODERANGE_MASK | MRB_STR_ENCODING_MASK);
   if (w->move && !frozen && ractor_str_handover_p(s)) {
     w_u8(w, T_STR_MOVED);
     w_u32(w, w_ref(w, (struct ref){ .str = s->as.heap.ptr, .len = s->as.heap.len, .capa = s->as.heap.aux.capa }));
+  }
+  else if (frozen && (bytes = ractor_bytes_of(w->mrb, v))) {
+    ractor_shared_retain(bytes);
+    w_u8(w, T_STR_SHARED | frozen);
+    w_u32(w, w_ref(w, (struct ref){ .shared = bytes }));
   }
   else {
     w_u8(w, T_STR | frozen);
@@ -282,16 +287,15 @@ w_object(writer *w, mrb_value v)
     if (w->key) w_bytes(w, &shared, sizeof(shared)); /* the number of the reference says nothing */
     return;
   }
-#if RACTOR_SHARE
-  struct RBasic *there;
-  if (frozen && (there = ractor_region_place(mrb, &w->known, v, &shared))) {
+  uint64_t at;
+  if ((shared = ractor_table_ptr(v, &at))) {
     ractor_shared_retain(shared);
-    w_u8(w, T_REGION);
+    w_u8(w, T_TABLE);
     w_u32(w, w_ref(w, (struct ref){ .shared = shared }));
-    w_bytes(w, &there, sizeof(there));
+    w_bytes(w, &shared, sizeof(shared)); /* for a key: the number of the reference says nothing */
+    w_bytes(w, &at, sizeof(at));
     return;
   }
-#endif
   if (w_seen(w, mrb_ptr(v))) return;
   if (w->move && !frozen && mrb_type(v) != MRB_TT_CDATA) w_moves(w, v);
 
@@ -484,7 +488,6 @@ build(mrb_state *mrb, bool move, bool key, void (*body)(writer *, void *), void 
   mrb_value v = mrb_protect_error(mrb, build_body, &b, &error);
   ractor_message *m = error ? NULL : ractor_malloc(sizeof(*m));
   ractor_free(w.seen);
-  ractor_free(w.known.tab);
   ractor_free(w.classes);
   if (m == NULL) {
     /* what was to move still belongs to its VM */
@@ -496,7 +499,7 @@ build(mrb_state *mrb, bool move, bool key, void (*body)(writer *, void *), void 
   }
   *m = (ractor_message){ w.p, w.len, w.refs, w.refs_n, w.again };
   for (size_t i = 0; i < w.moved_n; i++) ractor_mark_moved(mrb, w.moved[i]);
-  if (w.moved_n > 0) ractor_moved_from_stack(mrb);
+  if (w.moved_n > 0) ractor_moved_from_references(mrb);
   ractor_free(w.moved);
   return m;
 }
@@ -672,6 +675,9 @@ r_string(reader *r, uint8_t tag)
     s->as.heap.aux.capa = (mrb_ssize)ref->capa;
     ref->str = NULL;
   }
+  else if ((tag & TAG_MASK) == T_STR_SHARED) {
+    v = ractor_bytes_string(mrb, r->m->refs[r_u32(r)].shared);
+  }
   else {
     uint32_t len = r_u32(r);
     v = mrb_str_new(mrb, (const char *)r_bytes(r, len), len);
@@ -713,15 +719,6 @@ r_value(reader *r)
     ractor_shared_retain(s);
     return ractor_shared_wrap(mrb, s);
   }
-#if RACTOR_SHARE
-  case T_REGION: {
-    struct RBasic *there;
-    ractor_region_hold(mrb, r->m->refs[r_u32(r)].shared, NULL);
-    memcpy(&there, r_bytes(r, sizeof(there)), sizeof(there));
-    mrb_gc_protect(mrb, mrb_obj_value(there));
-    return mrb_obj_value(there);
-  }
-#endif
   case TAG_BACK: {
     uint32_t first = r_u32(r);
     for (size_t i = 0; i < r->again_n; i++) {
@@ -729,7 +726,15 @@ r_value(reader *r)
     }
     mrb_raise(mrb, E_RUNTIME_ERROR, "broken message");
   }
+  case T_TABLE: {
+    ractor_shared *t = r->m->refs[r_u32(r)].shared;
+    uint64_t part;
+    r_bytes(r, sizeof(t));
+    memcpy(&part, r_bytes(r, sizeof(part)), sizeof(part));
+    return ractor_table_view(mrb, t, part);
+  }
   case T_STR:
+  case T_STR_SHARED:
   case T_STR_MOVED:
     v = r_again(r, at, tag, r_string(r, tag));
     break;
