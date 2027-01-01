@@ -17,8 +17,8 @@ It prints the path of the UF2. With `PICORUBY_RACT=../picoruby-ract`, the firmwa
 The program itself is in the flash, and while somebody writes there, nobody can read it. So core 1 has to stand still while core 0 writes a file, and while it reads the BOOTSEL button. Your program says when:
 
 ```ruby
-Ractor.pause { File.open("/home/log.txt", "a") { |f| f.puts line } }
-Ractor.pause { Machine.bootsel_pressed? }
+Ractor.with_flash { File.open("/home/log.txt", "a") { |f| f.puts line } }
+Ractor.with_flash { Machine.bootsel_pressed? }
 ```
 
 **If you forget it, there is no exception.** Core 1 reads the flash at the wrong moment, and the board stops or goes on with wrong code. To raise an exception, this gem would have to put itself into the writing functions of PicoRuby, which it does not do. It is needed from the first `Ractor.new` on, also when no Ractor runs at that moment. The shell of R2P2 writes files too, so do not save with it while a program has Ractors.

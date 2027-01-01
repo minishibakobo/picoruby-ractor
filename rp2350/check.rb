@@ -162,7 +162,7 @@ def check_all(uart)
     other = Ractor.new(n) { |m| heavy_work(m) }
     wrote = 0
     10.times do
-      wrote += 1 if Ractor.pause { Board.flash }
+      wrote += 1 if Ractor.with_flash { Board.flash }
       sleep_ms 20
     end
     still = other.value
@@ -210,13 +210,13 @@ def check_all(uart)
   check_part('pausing the Ractors') do
     counter = Ractor.new { count = 0; count += 1 until Ractor.receive(timeout: 0); count }
     seen = begin
-      Ractor.pause { Ractor.receive(timeout: 5) }
+      Ractor.with_flash { Ractor.receive(timeout: 5) }
     rescue Ractor::Error => e
       e.message
     end
     answer = Ractor::Port.new
     echo = Ractor.new(answer) { |port| 200.times { port << Ractor.receive } }
-    200.times { |i| Ractor.pause { echo << i } } # core 1 stops anywhere, but not with a lock
+    200.times { |i| Ractor.with_flash { echo << i } } # core 1 stops anywhere, but not with a lock
     sum = 0
     200.times { sum += answer.receive(timeout: 5) || 0 }
     counter << true

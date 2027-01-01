@@ -693,18 +693,18 @@ class RactorTest < Picotest::Test
 
   def test_pause_answers_what_the_block_does_and_lets_nobody_wait_in_it
     go = Ractor.new { Ractor.receive }
-    assert_equal 3, Ractor.pause { Ractor.pause { go << 1 }; 3 }
+    assert_equal 3, Ractor.with_flash { Ractor.with_flash { go << 1 }; 3 }
     assert_equal 1, go.value
     late = Ractor.new { Ractor.receive }
-    assert_raise(Ractor::Error) { Ractor.pause { late.join } }
-    assert_raise(Ractor::Error) { Ractor.pause { Ractor.receive(timeout: 5) } }
-    assert_raise(ArgumentError) { Ractor.pause { raise ArgumentError } }
+    assert_raise(Ractor::Error) { Ractor.with_flash { late.join } }
+    assert_raise(Ractor::Error) { Ractor.with_flash { Ractor.receive(timeout: 5) } }
+    assert_raise(ArgumentError) { Ractor.with_flash { raise ArgumentError } }
     late << 2
     assert_equal 2, late.value # none of these has left it paused
   end
 
   def test_only_the_main_ractor_can_pause
-    assert_equal Ractor::Error, error_of { Ractor.new { Ractor.pause { } }.value }.cause.class
+    assert_equal Ractor::Error, error_of { Ractor.new { Ractor.with_flash { } }.value }.cause.class
   end
 
   def test_garbage_is_collected_while_the_main_ractor_waits

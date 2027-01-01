@@ -620,7 +620,7 @@ main_collect_due(mrb_state *mrb)
 }
 #endif
 
-/* ---- Ractor.pause: on a board nothing else may run while the flash is written ---- */
+/* ---- Ractor.with_flash: on a board nothing else may run while the flash is written ---- */
 
 static struct mrb_context *paused_by; /* the task of the main VM that is in the block */
 static int pauses;

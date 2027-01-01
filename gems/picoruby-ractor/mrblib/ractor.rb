@@ -139,19 +139,19 @@ class Ractor
   end
 
   # call-seq:
-  #   Ractor.pause { ... } -> object
+  #   Ractor.with_flash { ... } -> object
   #
   # Runs the block while the other Ractors stand still, and answers what it answers. On a board whose program is in the flash
   # (the RP2350), a Ractor can not run while the main one writes a file there or reads the BOOTSEL button:
   #
-  #   Ractor.pause { File.open("/home/log.txt", "a") { |f| f.puts line } }
+  #   Ractor.with_flash { File.open("/home/log.txt", "a") { |f| f.puts line } }
   #
   # Without this the board stops, or goes on with wrong code. Nothing tells before it happens. Where there is no Ractor yet,
   # and after the last one has ended, it is still needed once any has run.
   #
   # To wait for another Ractor in the block raises Ractor::Error, as it can not answer. To send is fine. Only the main Ractor
   # can do this. On other platforms the others go on, and the rest is the same. CRuby has no such method.
-  def self.pause
+  def self.with_flash
     __pause(true)
     begin
       yield
