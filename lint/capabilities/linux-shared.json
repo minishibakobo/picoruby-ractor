@@ -4,8 +4,6 @@
   "engine": "mruby",
   "settings": {
     "vms": 4,
-    "heap": 0,
-    "share": "copy",
     "moved": "checked",
     "threads": true
   },
@@ -80,6 +78,7 @@
     "string_ext": true,
     "struct": true,
     "symbol_ext": true,
+    "table": true,
     "task": false,
     "task_thread": false,
     "terminus": false,
@@ -277,7 +276,9 @@
     "Picobrick::Request",
     "Picobrick::Response",
     "Picobrick::Server",
-    "Picobrick::Server::TCPServer",
+    "PicobrickRactor",
+    "PicobrickRactor::Handler",
+    "PicobrickRactor::Server",
     "Picotest",
     "Picotest::BasicObject",
     "Picotest::Double",
@@ -301,6 +302,7 @@
     "Ractor::ActorHash",
     "Ractor::ActorHash::Proxy",
     "Ractor::ClosedError",
+    "Ractor::Connects",
     "Ractor::Error",
     "Ractor::Holding",
     "Ractor::IsolationError",
@@ -322,7 +324,9 @@
     "Ractor::RemoteError",
     "Ractor::RetryTransaction",
     "Ractor::SharedHash",
+    "Ractor::Sockets",
     "Ractor::TVar",
+    "Ractor::Table",
     "Ractor::Transaction",
     "Ractor::TransactionError",
     "Ractor::UnsafeError",
@@ -506,6 +510,16 @@
       "compile",
       "eval",
       "new"
+    ],
+    "Picobrick": [
+      "reason_phrase"
+    ],
+    "Picobrick::Response": [
+      "head",
+      "write"
+    ],
+    "PicobrickRactor::Handler": [
+      "shutdown"
     ],
     "Picotest::Runner": [
       "new"

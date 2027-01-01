@@ -4,8 +4,6 @@
   "engine": "mruby",
   "settings": {
     "vms": 1,
-    "heap": 0,
-    "share": "copy",
     "moved": "checked",
     "threads": false
   },
@@ -75,6 +73,7 @@
     "string_ext": true,
     "struct": true,
     "symbol_ext": true,
+    "table": true,
     "task": false,
     "task_thread": false,
     "thread": false,
@@ -438,6 +437,7 @@
     "Ractor::RetryTransaction",
     "Ractor::SharedHash",
     "Ractor::TVar",
+    "Ractor::Table",
     "Ractor::Transaction",
     "Ractor::TransactionError",
     "Ractor::UnsafeError",

@@ -4,8 +4,6 @@
   "engine": "mruby",
   "settings": {
     "vms": 1,
-    "heap": 0,
-    "share": "copy",
     "moved": "checked",
     "threads": true
   },
@@ -59,6 +57,7 @@
     "spi": false,
     "sprintf": true,
     "string_ext": true,
+    "table": true,
     "task": false,
     "thread": false,
     "time": true,
@@ -241,6 +240,7 @@
     "Ractor::MovedObject",
     "Ractor::Port",
     "Ractor::RemoteError",
+    "Ractor::Table",
     "Ractor::UnsafeError",
     "Random",
     "Random::Formatter",
@@ -308,6 +308,7 @@
       "new"
     ],
     "BasicSocket": [
+      "clear_screen",
       "get_cursor_position",
       "open",
       "wait_terminal"
@@ -378,6 +379,7 @@
       "new"
     ],
     "IO": [
+      "clear_screen",
       "get_cursor_position",
       "open",
       "wait_terminal"
@@ -514,6 +516,7 @@
       "trap"
     ],
     "Socket": [
+      "clear_screen",
       "get_cursor_position",
       "gethostname",
       "open",
@@ -524,12 +527,14 @@
       "resolve_host"
     ],
     "TCPServer": [
+      "clear_screen",
       "get_cursor_position",
       "new",
       "open",
       "wait_terminal"
     ],
     "TCPSocket": [
+      "clear_screen",
       "get_cursor_position",
       "new",
       "open",
@@ -550,17 +555,20 @@
       "new"
     ],
     "UDPSocket": [
+      "clear_screen",
       "get_cursor_position",
       "new",
       "open",
       "wait_terminal"
     ],
     "UNIXServer": [
+      "clear_screen",
       "get_cursor_position",
       "open",
       "wait_terminal"
     ],
     "UNIXSocket": [
+      "clear_screen",
       "get_cursor_position",
       "open",
       "wait_terminal"

@@ -55,7 +55,14 @@ end
 
 def wrk(port, path, connections, close, seconds = 2)
   close = close ? ['-H', 'connection: close'] : []
-  text = IO.popen(['taskset', '-c', '3', 'wrk', '-t1', "-c#{connections}", "-d#{seconds}", '--latency', '--timeout', '10', *close, "http://127.0.0.1:#{port}#{path}"], &:read)
+  text = ''
+  3.times do
+    text = IO.popen(['taskset', '-c', '3', 'wrk', '-t1', "-c#{connections}", "-d#{seconds}", '--latency', '--timeout', '10', *close, "http://127.0.0.1:#{port}#{path}"], &:read)
+    # wrk reads the wall clock: when that is set back meanwhile, the answers on their way look older than the whole run
+    break unless seconds < 10 && text =~ /Socket errors: connect 0, read 0, write 0, timeout/
+
+    warn "measured again, for the clock was set back: #{text[/timeout \d+/]}"
+  end
   raise text if text =~ /Socket errors|Non-2xx/
 
   ms = ->(s) { s.to_f * { 'us' => 0.001, 'ms' => 1, 's' => 1000 }[s[/[a-z]+/]] }
