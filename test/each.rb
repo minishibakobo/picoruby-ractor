@@ -34,6 +34,10 @@ results = Hash.new do |h, klass|
   h[klass] = { 'tests' => 0, 'success_count' => 0, 'failures' => [], 'exceptions' => [], 'skipped' => [], 'crashes' => [] }
 end
 lock = Mutex.new
+# What the sanitizers say, also in a test that passes. Two places are known: the flags that ask a VM to let another task
+# run are written without a lock, by the timer of mruby-task and by src/guest.c in the same way.
+KNOWN = /data race .* in (mrb_tick|host_signal)$/
+told = Hash.new { |h, line| h[line] = [] }
 
 Dir.mktmpdir do |dir|
   jobs.times.map do |j|
@@ -69,6 +73,7 @@ Dir.mktmpdir do |dir|
         end
         r = out.force_encoding('UTF-8').scrub[/^RESULT (.*)$/, 1]&.then { |s| JSON.parse(s) rescue nil }
         lock.synchronize do
+          out.scan(/^SUMMARY: \w+Sanitizer: .*|^.*: runtime error: .*/) { |line| told[line.sub(/0x\h+/, '0x')] |= [name] }
           sum = results[klass]
           if r && status != :hang && status.success?
             r.each { |key, value| sum[key] += value if sum.key?(key) }
@@ -81,4 +86,6 @@ Dir.mktmpdir do |dir|
     end
   end.each(&:join)
 end
-exit report(results, web)
+code = report(results, web)
+told.sort.each { |line, names| puts "#{KNOWN.match?(line) ? 'known' : 'NEW'}: #{line} (#{names.size} tests, as #{names.first})" }
+exit told.keys.all?(KNOWN) ? code : 1

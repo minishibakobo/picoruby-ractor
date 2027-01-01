@@ -90,8 +90,8 @@ namespace :quality do
   desc 'The tests under AddressSanitizer and UndefinedBehaviorSanitizer, after a change of the C code'
   task(:asan) { ENV['ASAN_OPTIONS'] = 'detect_leaks=0'; each_test('asan', 100) }
 
-  desc 'The tests under ThreadSanitizer'
-  task(:tsan) { ENV['TSAN_OPTIONS'] = 'exitcode=0'; each_test('tsan', 100) }
+  desc 'The tests under ThreadSanitizer. One makes 1000 Ractors, each after a look through a large class: it takes minutes'
+  task(:tsan) { ENV['TSAN_OPTIONS'] = 'exitcode=0'; each_test('tsan', 600) }
 
   desc 'The tests with a full GC at every allocation, of objects and of memory (slow)'
   task(:gc_stress) { each_test('gc-stress', 600) }
