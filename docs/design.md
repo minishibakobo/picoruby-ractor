@@ -24,7 +24,7 @@ Ractors in the same VM share the pauses of the GC and the limit on memory. Withi
 
 These waits stop every Ractor in the same VM. If the one you wait for is in that VM too, neither can go on.
 
-- Waiting inside a block that a C function calls. In PicoRuby `bfe79ff` these are, for example, `Hash.new { }`, `Array.new(n) { }` and `sort { }`. On single-threaded wasm you get a `Ractor::Error` instead of a stop. Elsewhere, `join` and `value` on a Ractor in the same VM also raise a `Ractor::Error`. `Ractor.receive` cannot know who will send, so it stays stopped
+- Waiting inside a block that a C function calls. In PicoRuby `bfe79ff` these are, for example, `Hash.new { }`, `Array.new(n) { }` and `sort { }`. On single-threaded wasm you get a `Ractor::Error` instead of a stop. Elsewhere, `join` and `value` raise a `Ractor::Error` too when the Ractor is in the same VM, or in a VM that is stopped by such a wait for a Ractor of this one. Two cases stay stopped without an error: `Ractor.receive`, which cannot know who will send, and a wait for a Ractor that itself waits, outside of any C function, for one in this VM
 - A long wait inside a C function, for example while it reads from a serial port or looks up the IP address of a name
 
 Ordinary blocks such as those of `each`, `map` and `loop` do not stop the VM. With `picoruby-ractor-socket`, sockets do not either, except in `IO.select`: use `wait_readable` of the socket, which takes a time limit.

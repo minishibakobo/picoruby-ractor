@@ -103,7 +103,7 @@ rake</code></pre>
 <dl class="map">
 <div><dt>A Ractor in a shared VM</dt><dd><code>park</code> in <code>guest.c</code> stops its Task, and other Ractors run. Once it is woken, it calls again</dd></div>
 <div><dt>The main Ractor</dt><dd><code>wait_or_give_way</code> in <code>ractor.c</code>. If another Task can run, it lets it run. Otherwise the whole thread waits. To react to Ctrl+C, it wakes up every 50 ms and looks at the signals (<code>ractor_wait_at</code>). On wasm with one thread, <code>main_park</code> stops it</dd></div>
-<div><dt>Where it cannot let others run</dt><dd>Inside a block that a C function calls, such as that of <code>Array.new(n) { }</code>. The whole thread waits. It can never see the end of a Ractor in the same VM, so that raises <code>Ractor::Error</code></dd></div>
+<div><dt>Where it cannot let others run</dt><dd>Inside a block that a C function calls, such as that of <code>Array.new(n) { }</code>. The whole thread waits. It can never see the end of a Ractor in the same VM, nor of one whose VM is stopped in the same way for this VM (<code>ractor_host_blocks</code> in <code>src/guest.c</code>), so that raises <code>Ractor::Error</code></dd></div>
 <div><dt>The side that wakes</dt><dd>When something is sent, <code>port_post</code> stores it, <code>inbox_ring</code> and <code>ractor_host_ring</code> tell the VM of the receiver, and <code>host_turn</code> of that VM wakes the receiver with <code>wake_due</code>. <code>ractor_end</code> tells about the end of a Ractor</dd></div>
 </dl>
 <h3>Names in the code</h3>
