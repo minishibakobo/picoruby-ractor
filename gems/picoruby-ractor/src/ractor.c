@@ -606,6 +606,20 @@ ractor_wait_at(mrb_state *mrb, ractor_cond *cond, ractor_mutex *mutex, int64_t u
   return false;
 }
 
+#if RACTOR_THREADS && defined(MRB_USE_TASK_SCHEDULER)
+/* With GC.scheduler_driven the scheduler collects garbage when it has nothing to run. The main Ractor that waits for
+ * another keeps it from that, so it takes the steps itself: what it has dropped may be the memory that others need.
+ * Not for every byte as the scheduler does: an answer that comes soon would wait for the step. */
+#define MAIN_BYTES_PER_ROUND (16 * 1024)
+
+static bool
+main_collect_due(mrb_state *mrb)
+{
+  if (!ractor_vm_now->main || !mrb_gc_scheduler_pending(mrb)) return false;
+  return mrb->gc.state != MRB_GC_STATE_ROOT || mrb->gc.gc_debt >= 0 || mrb->gc.malloc_increase >= MAIN_BYTES_PER_ROUND;
+}
+#endif
+
 /* Waits for a while: until the cond, the deadline or the end of a tick. True: return AGAIN.
  * one, end: what is waited for, where it is one port or the end of one Ractor. */
 static bool
@@ -615,6 +629,14 @@ wait_or_give_way(mrb_state *mrb, ractor_cond *cond, ractor_mutex *mutex, int64_t
   (void)one; (void)end;
   int64_t until = deadline;
   bool gave_way = give_way(mrb, &until);
+#if defined(MRB_USE_TASK_SCHEDULER)
+  if (until > 0 && main_collect_due(mrb)) {
+    ractor_mutex_unlock(mutex);
+    mrb_gc_step(mrb);
+    ractor_mutex_lock(mutex);
+    return false;
+  }
+#endif
   if (until > 0 && ractor_wait_at(mrb, cond, mutex, until)) gave_way = true;
   return gave_way;
 #else
@@ -786,10 +808,11 @@ ractor_s_start(mrb_state *mrb, mrb_value klass)
 #endif
   struct start s = { mrb_proc_ptr(block), args };
   if (ractor_vm_now->main) {
-    ractor_export_begin();
+    ractor_export_begin(mrb);
     ractor_loaded_note(mrb);
   }
   ractor_message *m = ractor_message_build(mrb, false, start_write, &s);
+  if (ractor_vm_now->main) ractor_export_end(mrb);
 
   ractor *r = ractor_alloc();
   if (r == NULL) {
@@ -913,8 +936,9 @@ ractor_s_isolate(mrb_state *mrb, mrb_value klass)
   mrb_bool lambda;
   mrb_get_args(mrb, "oob", &block, &self, &lambda);
   struct isolate s = { mrb_proc_ptr(block), self };
-  if (ractor_vm_now->main) ractor_export_begin();
+  if (ractor_vm_now->main) ractor_export_begin(mrb);
   ractor_message *m = ractor_message_build(mrb, false, isolate_write, &s);
+  if (ractor_vm_now->main) ractor_export_end(mrb);
   mrb_value v = ractor_message_read(mrb, m, isolate_read, NULL);
   ractor_message_free(m);
   if (lambda) mrb_proc_ptr(v)->flags |= MRB_PROC_STRICT;

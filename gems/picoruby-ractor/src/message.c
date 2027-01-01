@@ -47,13 +47,29 @@ struct writer {
 
 #define MAX_DEPTH 2000
 
+/* What this takes is not counted by the GC of the VM, so when there is no more, nobody has collected the garbage yet: on
+ * a board that is often enough. Not while a lock is held, for what goes away may take it. */
+static void *
+take(mrb_state *mrb, void *p, size_t n)
+{
+#ifdef MRB_GC_STRESS
+  mrb_full_gc(mrb); /* does it bear that here? */
+#endif
+  void *q = ractor_realloc(p, n);
+  if (q == NULL) {
+    mrb_full_gc(mrb);
+    q = ractor_realloc(p, n);
+  }
+  return q;
+}
+
 static void *
 grow(mrb_state *mrb, void *p, size_t *cap, size_t need, size_t size)
 {
   if (need <= *cap) return p;
   size_t n = *cap ? *cap * 2 : 16;
   while (n < need) n *= 2;
-  void *q = ractor_realloc(p, n * size);
+  void *q = take(mrb, p, n * size);
   if (q == NULL) RACTOR_OOM(mrb);
   *cap = n;
   return q;
@@ -70,7 +86,24 @@ w_room(writer *w, size_t n)
 
 mrb_state *w_mrb(writer *w) { return w->mrb; }
 void w_u8(writer *w, uint8_t v) { *w_room(w, 1) = v; }
-void w_u32(writer *w, uint32_t v) { memcpy(w_room(w, 4), &v, 4); }
+
+/* Seven bits in each byte, the low ones first, and the top bit when more follow: most numbers here are small, and the
+ * classes that a program exports stay in memory in this form. */
+static uint8_t *
+put_u32(uint8_t *p, uint32_t v)
+{
+  for (; v > 0x7f; v >>= 7) *p++ = (uint8_t)(v | 0x80);
+  *p++ = (uint8_t)v;
+  return p;
+}
+
+void
+w_u32(writer *w, uint32_t v)
+{
+  uint8_t bytes[5];
+  w_bytes(w, bytes, (size_t)(put_u32(bytes, v) - bytes));
+}
+
 void w_bytes(writer *w, const void *p, size_t n) { if (n) memcpy(w_room(w, n), p, n); }
 void w_cstr(writer *w, const char *s) { w_bytes(w, s, strlen(s) + 1); }
 
@@ -120,7 +153,7 @@ w_seen(writer *w, void *obj)
 {
   if (w->seen_n * 2 >= w->seen_cap) {
     size_t cap = w->seen_cap ? w->seen_cap * 2 : 32;
-    struct seen *tab = ractor_malloc(cap * sizeof(*tab));
+    struct seen *tab = take(w->mrb, NULL, cap * sizeof(*tab));
     if (tab == NULL) RACTOR_OOM(w->mrb);
     memset(tab, 0, cap * sizeof(*tab));
     for (size_t i = 0; i < w->seen_cap; i++) {
@@ -482,10 +515,10 @@ build(mrb_state *mrb, bool move, bool key, void (*body)(writer *, void *), void 
   struct build b = { &w, body, ud };
   mrb_bool error = FALSE;
   mrb_value v = mrb_protect_error(mrb, build_body, &b, &error);
-  ractor_message *m = error ? NULL : ractor_malloc(sizeof(*m));
   ractor_free(w.seen);
   ractor_free(w.known.tab);
   ractor_free(w.classes);
+  ractor_message *m = error ? NULL : take(mrb, NULL, sizeof(*m));
   if (m == NULL) {
     /* what was to move still belongs to its VM */
     refs_free(w.refs, w.refs_n, false);
@@ -499,6 +532,14 @@ build(mrb_state *mrb, bool move, bool key, void (*body)(writer *, void *), void 
   if (w.moved_n > 0) ractor_moved_from_stack(mrb);
   ractor_free(w.moved);
   return m;
+}
+
+/* Gives back the room that is left at its end: for a message that stays. */
+void
+ractor_message_fit(ractor_message *m)
+{
+  uint8_t *p = m->len > 0 ? ractor_realloc(m->data, m->len) : NULL;
+  if (p) m->data = p;
 }
 
 ractor_message *
@@ -581,9 +622,13 @@ struct reader {
   uint32_t *again_at;     /* the places of the objects that come again, */
   size_t again_n, again_cap;
   mrb_value again;        /* and the objects */
+  mrb_value scopes;       /* see r_scopes */
 };
 
 mrb_state *r_mrb(reader *r) { return r->mrb; }
+
+/* The scopes around the methods of the class that is being read (code.c): an Array, or nil. */
+mrb_value *r_scopes(reader *r) { return &r->scopes; }
 
 const uint8_t *
 r_bytes(reader *r, size_t n)
@@ -598,8 +643,14 @@ uint8_t r_u8(reader *r) { return *r_bytes(r, 1); }
 uint32_t
 r_u32(reader *r)
 {
-  uint32_t v;
-  memcpy(&v, r_bytes(r, 4), 4);
+  uint32_t v = 0;
+  uint8_t b;
+  int shift = 0;
+  do {
+    b = *r_bytes(r, 1);
+    v |= (uint32_t)(b & 0x7f) << shift;
+    shift += 7;
+  } while (b & 0x80);
   return v;
 }
 
@@ -860,7 +911,7 @@ load_body(mrb_state *mrb, void *ud)
 mrb_value
 ractor_message_read(mrb_state *mrb, ractor_message *m, mrb_value (*body)(reader *, void *), void *ud)
 {
-  struct load l = { { .mrb = mrb, .m = m, .again = mrb_nil_value() }, body, ud };
+  struct load l = { { .mrb = mrb, .m = m, .again = mrb_nil_value(), .scopes = mrb_nil_value() }, body, ud };
   mrb_bool error = FALSE;
   int ai = mrb_gc_arena_save(mrb);
   mrb_value v = mrb_protect_error(mrb, load_body, &l, &error);
@@ -904,14 +955,12 @@ ractor_message_take(mrb_state *mrb, ractor_message *m)
 ractor_message *
 ractor_message_pair(ractor_shared *s, mrb_sym name)
 {
-  uint8_t bytes[17] = { T_ARY, 0 };
-  uint32_t two = 2, none = 0;
-  memcpy(bytes + 2, &two, 4);
-  bytes[6] = T_SHARED;
-  memcpy(bytes + 7, &none, 4);
-  bytes[11] = T_SYM;
-  bytes[12] = 1;
-  memcpy(bytes + 13, &name, 4);
+  uint8_t bytes[17] = { T_ARY, 0 }, *p = put_u32(bytes + 2, 2);
+  *p++ = T_SHARED;
+  p = put_u32(p, 0);
+  *p++ = T_SYM;
+  *p++ = 1;
+  p = put_u32(p, name);
   ractor_message *m = ractor_malloc(sizeof(*m));
   uint8_t *data = ractor_malloc(sizeof(bytes));
   struct ref *refs = ractor_malloc(sizeof(*refs));
@@ -924,6 +973,6 @@ ractor_message_pair(ractor_shared *s, mrb_sym name)
   memcpy(data, bytes, sizeof(bytes));
   ractor_shared_retain(s);
   *refs = (struct ref){ .shared = s };
-  *m = (ractor_message){ data, sizeof(bytes), refs, 1, false };
+  *m = (ractor_message){ data, (size_t)(p - bytes), refs, 1, false };
   return m;
 }

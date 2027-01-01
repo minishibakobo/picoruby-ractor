@@ -165,6 +165,14 @@ typedef struct ractor_vm {
   strmap nameless;               /* the classes without a name that came here or went, by their number */
   strmap installed;              /* methods added to builtin classes here ("Object#fib") */
   strmap exported;               /* what this VM exported in the present round */
+  struct RClass **to_export;  /* those that the class which is being exported has led to (code.c) */
+  size_t to_export_n, to_export_cap;
+  bool exporting;
+  strmap noted;                  /* the classes that the round looked at, for ractor_export_begin */
+  struct RArray *noted_keep;     /* keeps them and what was exported of them; NULL before the first */
+  uint64_t stamp;                /* what they were like at its end */
+  size_t exported_before;
+  bool round_ok, round_lost, round_ends;
   mrb_func_t errno_calls[3];     /* the methods of mruby-errno that may make a class (vm.c) */
   struct RObject *signal_raised; /* for ractor_again to raise */
   bool main;
@@ -177,6 +185,7 @@ extern RACTOR_THREAD_LOCAL ractor_vm *ractor_vm_now;
 #endif
 
 /* vm.c: opening and closing the VM of a Ractor */
+void ractor_board_io_init(mrb_state *mrb); /* board_io.c, on the RP2350 only */
 ractor_vm *ractor_vm_open(void);  /* NULL when out of memory */
 void ractor_vm_close(ractor_vm *vm);
 void ractor_vm_init_main(mrb_state *mrb);
@@ -208,12 +217,14 @@ const char *r_cstr(reader *r);
 mrb_sym r_sym(reader *r);
 mrb_value r_value(reader *r);
 mrb_state *r_mrb(reader *r);
+mrb_value *r_scopes(reader *r);
 /* Whether two messages say the same, shared objects included. */
 bool ractor_message_same(const ractor_message *a, const ractor_message *b);
 /* Loads a message and frees it. */
 mrb_value ractor_message_take(mrb_state *mrb, ractor_message *m);
 /* [s, :name], made without a VM; the symbol is one of the build's. NULL when out of memory. */
 ractor_message *ractor_message_pair(ractor_shared *s, mrb_sym name);
+void ractor_message_fit(ractor_message *m);
 ractor_message *ractor_message_build(mrb_state *mrb, bool move, void (*body)(writer *, void *), void *ud);
 mrb_value ractor_message_read(mrb_state *mrb, ractor_message *m, mrb_value (*body)(reader *, void *), void *ud);
 
@@ -231,7 +242,8 @@ struct RClass *ractor_class_find(mrb_state *mrb, const char *path);
 void ractor_exports_refresh(mrb_state *mrb);
 mrb_value ractor_const_missing(mrb_state *mrb, mrb_value mod);
 /* The classes known from now on are read again from this VM. */
-void ractor_export_begin(void);
+void ractor_export_begin(mrb_state *mrb); /* before the main Ractor writes code, */
+void ractor_export_end(mrb_state *mrb);   /* and after */
 char *ractor_class_path(mrb_state *mrb, struct RClass *c); /* its name between VMs; ractor_free it */
 
 /* share.c */

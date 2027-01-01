@@ -1,7 +1,7 @@
 # Builds R2P2 with Ractors for an RP2350, and prints where the UF2 is.
 #   ruby rp2350/firmware.rb PICORUBY [check]
 # check: the firmware that checks the port by itself, in place of the shell (rp2350/check.rb)
-# PICORB_BOARD (pico2_w) and PICORUBY_RACT are for rp2350/build_config.rb.
+# PICORB_BOARD (pico2_w), PICORUBY_RACT and RACTOR_LEAVE_OUT are for rp2350/build_config.rb.
 require 'digest'
 require 'fileutils'
 

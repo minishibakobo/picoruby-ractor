@@ -172,6 +172,9 @@ gems_init(mrb_state *mrb, void *ud)
     if (mrb->exc) mrb_exc_raise(mrb, mrb_obj_value(mrb->exc));
   }
   errno_init(mrb);
+#if defined(PICORB_PLATFORM_RP2)
+  ractor_board_io_init(mrb);
+#endif
   mrb_state_atexit(mrb, gems_final);
 }
 
@@ -228,6 +231,8 @@ ractor_vm_close(ractor_vm *vm)
   strmap_clear(&vm->nameless, NULL);
   strmap_clear(&vm->installed, NULL);
   strmap_clear(&vm->exported, NULL);
+  strmap_clear(&vm->noted, NULL);
+  ractor_free(vm->to_export);
   ractor_vm_now = before == vm ? NULL : before;
   ractor_free(vm);
 }
@@ -356,6 +361,11 @@ ractor_builtin_p(mrb_state *mrb, const char *name)
       }
       else {
         qsort(builtins, builtins_n, sizeof(*builtins), by_value);
+        uint32_t *fit = ractor_realloc(builtins, builtins_n * sizeof(*builtins)); /* there will be no more */
+        if (fit) {
+          builtins = fit;
+          builtins_cap = builtins_n;
+        }
         spare = vm;
         ready = true;
       }
