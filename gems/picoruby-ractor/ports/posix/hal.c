@@ -298,9 +298,56 @@ void *ractor_realloc(void *p, size_t n) { return realloc(p, n); }
 void ractor_free(void *p) { free(p); }
 
 #if defined(PICORB_ALLOC_ESTALLOC)
+/* All VMs take their memory from one heap, and hold its lock for a fraction of a microsecond: to sleep and to be woken
+ * takes many times as long. RACTOR_HEAP_LOCK: 0 sleeps at once, 1 looks again for a while first, 2 never sleeps, but
+ * lets others have the core. */
+#ifndef RACTOR_HEAP_LOCK
+#define RACTOR_HEAP_LOCK 1
+#endif
+#define HEAP_LOOKS 200
+
+static inline void
+breathe(void)
+{
+#if defined(__x86_64__) || defined(__i386__)
+  __builtin_ia32_pause();
+#elif defined(__aarch64__)
+  __asm__ volatile("isb");
+#endif
+}
+
+#if RACTOR_HEAP_LOCK == 2
+static int heap_held;
+
+static void
+heap_enter(void)
+{
+  for (int i = 1; __atomic_exchange_n(&heap_held, 1, __ATOMIC_ACQUIRE); i++) {
+    while (__atomic_load_n(&heap_held, __ATOMIC_RELAXED)) {
+      if (i++ % HEAP_LOOKS) breathe();
+      else sched_yield(); /* who holds it may wait for this core */
+    }
+  }
+}
+
+static void heap_exit(void) { __atomic_store_n(&heap_held, 0, __ATOMIC_RELEASE); }
+#else
 static pthread_mutex_t heap_mutex = PTHREAD_MUTEX_INITIALIZER;
-static void heap_enter(void) { pthread_mutex_lock(&heap_mutex); }
+
+static void
+heap_enter(void)
+{
+#if RACTOR_HEAP_LOCK == 1
+  for (int i = 0; i < HEAP_LOOKS; i++) {
+    if (pthread_mutex_trylock(&heap_mutex) == 0) return;
+    breathe();
+  }
+#endif
+  pthread_mutex_lock(&heap_mutex);
+}
+
 static void heap_exit(void) { pthread_mutex_unlock(&heap_mutex); }
+#endif
 #endif
 
 void
