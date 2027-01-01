@@ -1222,6 +1222,11 @@ look_method(mrb_state *mrb, mrb_sym name, mrb_method_t m, void *ud)
     return 0;
   }
   const struct RProc *p = MRB_METHOD_PROC(m);
+  if (MRB_PROC_ALIAS_P(p)) { /* it holds a name, and what that one stands for is counted too */
+    look_add(l, p->body.mid);
+    look_add(l, (uintptr_t)MRB_PROC_TARGET_CLASS(p));
+    return 0;
+  }
   if (!MRB_PROC_CFUNC_P(p) && (p->body.irep->flags & MRB_IREP_STATIC) == MRB_IREP_STATIC && !MRB_PROC_ENV_P(p)) {
     look_add(l, (uintptr_t)p->body.irep); /* in the program itself: it stays */
     return 0;
