@@ -3,9 +3,12 @@ class PipelineTest < Picotest::Test
 
   def test_a_source_of_lines_and_several_lanes
     rows = Array.new(60) { |i| "#{i % 4},#{i}\n" }
-    path = "/tmp/ractor_pipeline_test.csv"
-    File.write(path, rows.join)
-    sums = stream(File.foreach(path), batch: 7)
+    if File.respond_to?(:foreach)
+      path = "/tmp/ractor_pipeline_test.csv"
+      File.write(path, rows.join)
+      rows = File.foreach(path)
+    end # the File of a board has neither
+    sums = stream(rows, batch: 7)
       .pipe(lanes: 3) { |row| row.split(",").map(&:to_i) }
       .filter_pipe { |shop, _| shop > 1 }
       .reduce({}) { |all, (shop, sales)| all.merge(shop => all.fetch(shop, 0) + sales) }
