@@ -349,9 +349,12 @@ arrive(struct host *h, struct ractor *r)
       mrb_bool error = FALSE;
       int ai = mrb_gc_arena_save(mrb);
       h->vm->self = r;
-      mrb_protect_error(mrb, guest_body, g, &error);
+      mrb_value e = mrb_protect_error(mrb, guest_body, g, &error);
+      if (error) {
+        ractor_end(r, ractor_failed_with(mrb, r, e), true);
+        guest_free(mrb, g);
+      }
       mrb_gc_arena_restore(mrb, ai);
-      if (error) guest_free(mrb, g);
     }
     r = after;
   }

@@ -22,7 +22,6 @@ git clone https://github.com/picoruby/R2P2-ESP32 && cd R2P2-ESP32 && git checkou
 git submodule update --init --recursive --depth 1
 (cd components/picoruby-esp32/picoruby && git fetch --depth 1 origin bfe79ff14051f0820415361abd3821a69392cfed &&
   git checkout bfe79ff14051f0820415361abd3821a69392cfed && git submodule update --init --recursive --depth 1)
-sed -i '$ i\  eval(File.read("#{ENV["PICORUBY_RACTOR"]}/esp32/gems.rb"), binding)' components/picoruby-esp32/build_config/xtensa-esp-picoruby.rb   # your build config: one line before its last "end"
 # If you can reach components.espressif.com, you do not need the next three lines
 git clone --recursive --depth 1 -b v1.20.4 https://github.com/joltwallet/esp_littlefs components/littlefs
 echo 'dependencies: {}' > main/idf_component.yml
@@ -31,6 +30,7 @@ export IDF_COMPONENT_MANAGER=0
 CC=gcc AR=ar rake native:setup
 bash scripts/qemu_boot_check.sh mruby   # runs R2P2-ESP32 with nothing added, until it prints `$> `
 
+sed -i '$ i\  eval(File.read("#{ENV["PICORUBY_RACTOR"]}/esp32/gems.rb"), binding)' components/picoruby-esp32/build_config/xtensa-esp-picoruby.rb   # your build config: one line before its last "end"
 export PICORUBY_RACTOR=$R RACTOR_TESTS=1 PICORB_TASK_STACK_SIZE=32768 HEAP_SIZE='(4*1024*1024)'
 # export RACTOR_VMS=1   # the Ractors share one VM. Change the output directory (-B) too
 rm -rf components/picoruby-esp32/picoruby/build/esp32-picoruby   # always delete this after changing an environment variable

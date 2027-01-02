@@ -77,6 +77,8 @@ void ractor_inbox_release(inbox *in);
 bool ractor_ended_p(ractor *r);
 /* Tells the world that r is over. */
 void ractor_end(ractor *r, ractor_message *result, bool failed);
+/* The message for an exception that ended r, which is told on the standard error output too. */
+ractor_message *ractor_failed_with(mrb_state *mrb, ractor *r, mrb_value exc);
 
 /* mruby-task: whether the running task is inside a block that a C function called, and can not stop */
 

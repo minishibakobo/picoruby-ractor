@@ -91,7 +91,8 @@ namespace :quality do
   task(:tsan) { ENV['TSAN_OPTIONS'] = 'exitcode=0'; each_test('tsan', 600) }
 
   desc 'The tests with a full GC at every allocation, of objects and of memory (slow)'
-  task(:gc_stress) { each_test('gc-stress', 600) }
+  # One test makes 1000 Ractors, and each takes its big class along: 24 minutes on a slow machine
+  task(:gc_stress) { each_test('gc-stress', 3000) }
 end
 
 namespace :speed do

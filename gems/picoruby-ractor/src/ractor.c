@@ -355,9 +355,8 @@ ractor_end(ractor *r, ractor_message *result, bool failed)
   }
 }
 
-/* The message for an exception that ended r, which is told on the standard error output too. */
-static ractor_message *
-failed_with(mrb_state *mrb, ractor *r, mrb_value exc)
+ractor_message *
+ractor_failed_with(mrb_state *mrb, ractor *r, mrb_value exc)
 {
   struct report a = { r, exc };
   mrb_bool error = FALSE;
@@ -393,7 +392,7 @@ ractor_s_leave(mrb_state *mrb, mrb_value klass)
   mrb_get_args(mrb, "ob", &v, &ok);
   ractor *r = ractor_vm_now->self;
   if (!ok) {
-    ractor_end(r, failed_with(mrb, r, v), true);
+    ractor_end(r, ractor_failed_with(mrb, r, v), true);
     return mrb_nil_value();
   }
   struct pack p = { v, NULL };
@@ -427,7 +426,7 @@ ractor_main(void *arg)
       o.result = failure_message(mrb, v);
     }
     else if (error) {
-      o.result = failed_with(mrb, r, v);
+      o.result = ractor_failed_with(mrb, r, v);
     }
     /* The VM goes before the others hear of it: when `value` returns, its memory is free again. */
     ractor_vm_close(vm);

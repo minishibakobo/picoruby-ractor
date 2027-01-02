@@ -332,7 +332,7 @@ class Ractor
 
   # The task that a Ractor is, where several share a VM (RACTOR_VMS)
   def self.__guest
-    proc do
+    Proc.new do # `proc` is of mruby-proc-ext, which a board may not have
       begin
         block, args = __arrive
         __leave(current.instance_exec(*args, &block), true)

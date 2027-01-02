@@ -6,7 +6,7 @@ if (ractor = ENV['PICORUBY_RACTOR'])
     %w[sharing active-object pipeline].each { |name| conf.gem gemdir: "#{ractor}/gems/picoruby-ractor-#{name}" }
     %w[mruby-binding mruby-proc-ext mruby-method mruby-eval mruby-struct mruby-object-ext mruby-hash-ext mruby-numeric-ext
        mruby-toplevel-ext mruby-fiber mruby-enum-ext mruby-enumerator mruby-data mruby-task-thread].each do |name|
-      conf.gem gemdir: "../picoruby/mrbgems/picoruby-mruby/lib/mruby/mrbgems/#{name}"
+      conf.gem gemdir: "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems/#{name}"
     end
     conf.gem core: 'picoruby-regexp'
     conf.gem core: 'picoruby-json'
