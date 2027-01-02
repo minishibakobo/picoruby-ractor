@@ -50,7 +50,8 @@ struct host {
   int64_t debt;                /* the microseconds that the urgent ones had more than those */
 #if defined(PICORB_ALLOC_ESTALLOC)
   size_t much;                 /* so many bytes of a Ractor that ends are worth a collection */
-  size_t seen_bytes, seen_live; /* the counts of the collector when it was last looked at */
+  size_t seen_bytes, seen_live; /* the counts of the collector when it was last looked at, */
+  size_t seen_used;            /* and the least of the heap in use since the last collection for this */
 #endif
 #if !RACTOR_THREADS
   bool in_turn;
@@ -299,39 +300,56 @@ guest_body(mrb_state *mrb, void *ud)
  * where each has a VM of its own (ractor_main).
  *
  * The collector counts the bytes since its last round. What it has found in use in a round may be garbage now, and its
- * size is not known: so a round since the last look counts as much. That is at most one more round for each. */
+ * size is not known: so after a round this looks at how much of the heap is in use. That goes through the whole heap,
+ * but takes a fraction of a collection. */
 #if defined(PICORB_ALLOC_ESTALLOC)
 #define MUCH_OF_HEAP 16 /* a part of this */
 
+static size_t
+memory_used(size_t *total)
+{
+  ESTALLOC_STAT stat;
+  if (picorb_heap_stat(&stat) != 0) stat.total = stat.used = 0;
+  if (total) *total = stat.total;
+  return stat.used;
+}
+
 static void
-memory_look(struct host *h)
+memory_look(struct host *h, size_t used)
 {
   h->seen_bytes = h->vm->mrb->gc.malloc_increase;
   h->seen_live = h->vm->mrb->gc.live_after_mark;
+  h->seen_used = used;
 }
 
 static bool
 took_much(struct host *h)
 {
   const mrb_gc *gc = &h->vm->mrb->gc;
-  bool much = gc->malloc_increase >= h->much || gc->malloc_increase < h->seen_bytes || gc->live_after_mark != h->seen_live;
-  if (!much) h->seen_bytes = gc->malloc_increase;
-  return much;
+  if (gc->malloc_increase >= h->much) return true;
+  if (gc->malloc_increase >= h->seen_bytes && gc->live_after_mark == h->seen_live) {
+    h->seen_bytes = gc->malloc_increase;
+    return false;
+  }
+  size_t used = memory_used(NULL);
+  if (used >= h->seen_used + h->much) return true;
+  memory_look(h, used < h->seen_used ? used : h->seen_used); /* many that took a little add up */
+  return false;
 }
 
 static void
 memory_init(struct host *h)
 {
-  ESTALLOC_STAT stat;
-  h->much = picorb_heap_stat(&stat) == 0 ? stat.total / MUCH_OF_HEAP : SIZE_MAX;
-  memory_look(h);
+  size_t total, used = memory_used(&total);
+  h->much = total / MUCH_OF_HEAP;
+  memory_look(h, used);
 }
 
 static void
 memory_clear(struct host *h)
 {
   mrb_full_gc(h->vm->mrb);
-  memory_look(h);
+  memory_look(h, memory_used(NULL));
 }
 #else
 static bool took_much(struct host *h) { (void)h; return false; }
