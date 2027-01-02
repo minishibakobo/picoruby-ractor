@@ -1339,6 +1339,7 @@ as_before_p(mrb_state *mrb)
   int ai = mrb_gc_arena_save(mrb);
   struct look l;
   look(mrb, &l);
+  mrb_ary_clear(mrb, l.objects);
   mrb_gc_arena_restore(mrb, ai);
   return l.h == vm->stamp;
 }

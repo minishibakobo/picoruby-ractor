@@ -165,7 +165,7 @@ ractor_shareable_proc_mark(mrb_state *mrb, mrb_value v)
 
 /* A walk over what an object reaches. With freeze it freezes on the way; without, it stops with ok false
  * at the first object that isn't frozen. */
-struct walk { mrb_state *mrb; void **seen; size_t n, cap; bool freeze, ok; };
+struct walk { mrb_state *mrb; mrb_value table; void **seen; size_t n, cap; bool freeze, ok; };
 
 static void walk_value(struct walk *s, mrb_value v);
 
@@ -195,6 +195,14 @@ walk_fail(struct walk *s, mrb_value v)
   s->ok = false;
 }
 
+/* Gives the memory of the table back now. What the main VM leaves for its GC, the GC of another VM can not free when that
+ * one is out of memory, and for a large object it is much. */
+static void
+walk_table_free(struct walk *s)
+{
+  if (s->cap) mrb_str_resize(s->mrb, s->table, 0);
+}
+
 /* True the first time. The addresses are in a table by address, like those of a message. */
 static bool
 walk_first(struct walk *s, void *p)
@@ -210,6 +218,8 @@ walk_first(struct walk *s, void *p)
       while (tab[j]) j = (j + 1) & (cap - 1);
       tab[j] = s->seen[i];
     }
+    walk_table_free(s);
+    s->table = buf;
     s->seen = tab;
     s->cap = cap;
   }
@@ -289,6 +299,7 @@ walk(mrb_state *mrb, mrb_value v, bool freeze)
 {
   struct walk s = { .mrb = mrb, .freeze = freeze, .ok = true };
   walk_value(&s, v);
+  walk_table_free(&s);
   return s.ok;
 }
 

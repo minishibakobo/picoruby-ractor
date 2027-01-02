@@ -2,7 +2,7 @@
 
 > **For** users of this gem who want to try it on the ESP32-S3
 
-These steps add `picoruby-ractor` to [R2P2-ESP32](https://github.com/picoruby/R2P2-ESP32) and run it in the QEMU of ESP-IDF. We checked them on Ubuntu 24.04 with the versions in the commands below and a slightly older version of this gem. We have not rerun them with the gem of this commit. The behavior and the numbers on this page are those of that combination. We have not tried a real board.
+These steps add `picoruby-ractor` to [R2P2-ESP32](https://github.com/picoruby/R2P2-ESP32) and run it in the QEMU of ESP-IDF. We checked them on Ubuntu 24.04 with the versions in the commands below. The numbers in the table of memory are of a slightly older version of this gem. We have not tried a real board.
 
 GitHub and PyPI are enough. The steps also work where `components.espressif.com` and `dl.espressif.com` cannot be reached.
 
@@ -31,7 +31,7 @@ CC=gcc AR=ar rake native:setup
 bash scripts/qemu_boot_check.sh mruby   # runs R2P2-ESP32 with nothing added, until it prints `$> `
 
 sed -i '$ i\  eval(File.read("#{ENV["PICORUBY_RACTOR"]}/esp32/gems.rb"), binding)' components/picoruby-esp32/build_config/xtensa-esp-picoruby.rb   # your build config: one line before its last "end"
-export PICORUBY_RACTOR=$R RACTOR_TESTS=1 PICORB_TASK_STACK_SIZE=32768 HEAP_SIZE='(4*1024*1024)'
+export PICORUBY_RACTOR=$R RACTOR_TESTS=1 PICORB_TASK_STACK_SIZE=32768 HEAP_SIZE='(5*1024*1024)'
 # export RACTOR_VMS=1   # the Ractors share one VM. Change the output directory (-B) too
 rm -rf components/picoruby-esp32/picoruby/build/esp32-picoruby   # always delete this after changing an environment variable
 idf.py -B build-ractor -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfigs/qemu;sdkconfigs/spiram_quad" \
@@ -42,7 +42,7 @@ export R2P2_BUILD=$PWD/build-ractor
 ruby $R/test/qemu.rb $R2P2_BUILD $R/examples/01_first.rb
 
 # From here on, for those who change this gem itself
-ruby $R/test/each.rb $R/test/qemu.sh   # all tests, with a restart for each
+QEMU_LIMIT=400 ruby $R/test/each.rb -t 400 $R/test/qemu.sh   # all tests, with a restart for each
 COMPAT_LIMIT=60 ruby $R/compat/compare.rb $R/compat/probes.rb /path/to/ruby-4.1.0 $R/test/qemu.sh   # compares with CRuby, 60 seconds at most for each program
 ```
 
@@ -67,5 +67,5 @@ In addition, each VM uses 16 KB for the stack of its thread.
 - **Give the main task a stack of 32 KB** (`PICORB_TASK_STACK_SIZE=32768`). With the default of 8 KB, larger programs corrupted the heap even without Ractors.
 - After you change a setting with an environment variable, delete `components/picoruby-esp32/picoruby/build/esp32-picoruby` before you build again.
 - If you enlarge the app partition in `partitions.csv`, the chip no longer starts. The place of the storage area is fixed inside picoruby-littlefs (PicoRuby `bfe79ff`).
-- One test, which uses `File.foreach`, does not pass. With the default (a VM for each Ractor), another one, which copies a large array to many Ractors, runs out of memory and does not pass either.
+- With `RACTOR_VMS=1` all tests pass. With the default, a VM for each Ractor, those that have large tables in many Ractors, or 50 Ractors at once, run out of the 8 MB and do not pass. `HEAP_SIZE` is for the VMs, and what they share takes the rest: 4 MB and 6 MB were both too much for one of the two.
 - We have not tried a build with Wi-Fi, or a chip without PSRAM.
