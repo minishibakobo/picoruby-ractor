@@ -38,13 +38,16 @@ lock = Mutex.new
 # a VM uses: the timer of mruby-task, and host_signal of src/guest.c, which does the same. A race between any other two
 # is new.
 KNOWN = /^    #\d+ (mrb_tick|host_signal) /
+# Any eval("...") in a method or a block makes PicoRuby's compiler copy the 0 bytes of the name of a local variable without one,
+# from or to NULL. It happens without this gem too, and nothing is read or written.
+EMPTY_NAME = %r{mruby-compiler/(src/compile|vendor/prism/src/prism)\.c:\d+:\d+: runtime error: null pointer passed as argument [12], which is declared to never be null$}
 def reports(out)
   races = out.scan(/^WARNING: ThreadSanitizer: (.*?) \(pid.*?\n(.*?)^SUMMARY: \w+: (.*?)$/m).map do |kind, text, line|
     sides = text.scan(/^  (?:Previous )?(?:\[failed|(?:atomic )?(?:write|read|Write|Read|Atomic write|Atomic read) of size).*?\n((?:    #\d+ .*\n)*)/).flatten
     ours = sides.map { |stack| stack[/^    #\d+ (?!mem|pthread_|__)(\S+)/, 1] || '?' }
     [kind == 'data race' && sides.any?(KNOWN), "#{line} | #{ours.join(' with ')}"]
   end
-  races + out.scan(/^SUMMARY: (?:Address|UndefinedBehavior)Sanitizer: .*|^.*: runtime error: .*/).map { |line| [false, line] }
+  races + out.scan(/^SUMMARY: (?:Address|UndefinedBehavior)Sanitizer: .*|^.*: runtime error: .*/).map { |line| [line.match?(EMPTY_NAME), line] }
 end
 told = Hash.new { |h, line| h[line] = [] }
 

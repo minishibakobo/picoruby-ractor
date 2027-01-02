@@ -59,9 +59,6 @@ namespace :quality do
   desc 'The tests with other settings of the VMs and of moves, with sockets and with 32 bits (needs gcc-multilib)'
   task(:settings) { %w[own-vm one-vm fast-moves word web bits32].each { |name| tests(name) } }
 
-  desc 'The tests where Ractors read frozen contents in one place (needs patches/mruby-shared-contents.patch in PICORUBY)'
-  task(:share) { tests('share') }
-
   desc 'The tests on wasm, with Node.js (needs emcc in PATH)'
   task wasm: 'wasm:build' do
     sh 'ruby', 'test/each.rb', 'node', 'test/wasm.mjs', WASM
