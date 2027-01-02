@@ -298,9 +298,33 @@ void *ractor_realloc(void *p, size_t n) { return realloc(p, n); }
 void ractor_free(void *p) { free(p); }
 
 #if defined(PICORB_ALLOC_ESTALLOC)
-static pthread_mutex_t heap_mutex = PTHREAD_MUTEX_INITIALIZER;
-static void heap_enter(void) { pthread_mutex_lock(&heap_mutex); }
-static void heap_exit(void) { pthread_mutex_unlock(&heap_mutex); }
+/* All VMs take their memory from one heap, and hold its lock for a fraction of a microsecond. To sleep and to be woken takes
+ * many times as long, and to ask without a pause takes the line of the cache from the one who works. So who finds it taken
+ * stays away, each time for longer: meanwhile the other gets many pieces in a row. */
+#ifndef HEAP_AWAY_MAX
+#define HEAP_AWAY_MAX 1024 /* more gained little */
+#endif
+static int heap_held;
+
+static void
+heap_enter(void)
+{
+  for (int away = 32; __atomic_exchange_n(&heap_held, 1, __ATOMIC_ACQUIRE); ) {
+    if (away > HEAP_AWAY_MAX) sched_yield(); /* who holds it may wait for this core */
+    for (int i = 0; i < away && i < HEAP_AWAY_MAX; i++) {
+#if defined(__x86_64__) || defined(__i386__)
+      __builtin_ia32_pause();
+#elif defined(__aarch64__)
+      __asm__ volatile("isb");
+#else
+      __asm__ volatile("");
+#endif
+    }
+    if (away <= HEAP_AWAY_MAX) away *= 2;
+  }
+}
+
+static void heap_exit(void) { __atomic_store_n(&heap_held, 0, __ATOMIC_RELEASE); }
 #endif
 
 void
