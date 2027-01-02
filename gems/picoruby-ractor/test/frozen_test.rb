@@ -108,6 +108,23 @@ class FrozenTest < Picotest::Test
     assert_equal 2000, junk.size
   end
 
+  # The last one that has the bytes gives them back to where they came from: the String's own, and those of a copy.
+  def test_the_bytes_of_long_strings_are_given_back
+    turn = Ractor.shareable_proc do
+      30.times do |i|
+        own = "own #{i} " * 500
+        part = ("#{i} whole " * 1000)[3, 4000]
+        sizes = Ractor.new(own.freeze, part.freeze) { |a, b| [a.size, b.size] }.value
+        raise "#{sizes}" unless sizes == [own.size, 4000]
+
+        own = part = nil
+        GC.start
+      end
+      :done
+    end
+    assert_equal [:done, :done], [turn.call, Ractor.new(turn) { |t| t.call }.value]
+  end
+
   def test_a_long_string_that_is_part_of_another
     whole = ("abcdefghij" * 1000).freeze
     part = whole[5, 5000].freeze

@@ -8,12 +8,13 @@
 
 /* ---- the bytes of a frozen String ---- */
 
+/* ptr is memory as the VMs have it, for it may have been the String's own: with estalloc that is not ractor_malloc's. */
 struct bytes { ractor_shared shared; char *ptr; mrb_int len; };
 
 static void
 bytes_free(ractor_shared *s)
 {
-  ractor_free(((struct bytes *)s)->ptr);
+  mrb_basic_alloc_func(((struct bytes *)s)->ptr, 0);
   ractor_free(s);
 }
 
@@ -53,7 +54,7 @@ ractor_bytes_of(mrb_state *mrb, mrb_value str)
   b->ptr = NULL;
   bool alone = (s->flags & MRB_STR_TYPE_MASK) == MRB_STR_NORMAL;
   if (!alone) {
-    b->ptr = ractor_malloc((size_t)b->len + 1);
+    b->ptr = mrb_basic_alloc_func(NULL, (size_t)b->len + 1);
     if (b->ptr == NULL) {
       ractor_free(b);
       RACTOR_OOM(mrb);
