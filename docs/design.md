@@ -47,3 +47,5 @@ Ractor.new { PRICES["apple"]["yen"] }.value   # => 120
 A `Ractor::Table` is not a Hash. It never changes, and what you ask it for becomes an object at that moment. A Hash or an Array inside is a `Ractor::Table` again; `to_h` and `to_a` make ordinary ones. It can hold Hashes, Arrays, Strings, Symbols, Integers, Floats, `true`, `false` and `nil`. Anything else raises a `Ractor::Error` when you make the table. CRuby does not have this class: there, `Ractor.make_shareable` is enough.
 
 How long these take is in [Measurements](benchmarks.md#passing-a-large-table).
+
+A large constant of a class is copied once for each VM, when a Ractor there first reads it. A Ractor that never reads it takes no memory for it.

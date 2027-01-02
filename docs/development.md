@@ -28,6 +28,7 @@ Most of the time, `rake quality:test` is enough. It builds only what changed.
 | `safe_gems` in `mrbgem.rake` | `quality:lint` |
 | Any C code | `quality:asan` |
 | `src/table.c` | `quality:asan`, `quality:gc_stress`, `quality:tsan` |
+| `src/room.c` | `quality:settings`, and the tests in the [QEMU of the ESP32](../esp32/README.md) without `RACTOR_VMS`: it is there only where each Ractor has a VM of its own and all share a heap of a fixed size |
 | `src/message.c`, `src/code.c`, and any C code that makes an object while it holds another new one | `quality:asan`, `quality:gc_stress` |
 | Anything that concerns wasm | `quality:wasm` |
 | Behavior that differs between platforms | `quality:lint` |
@@ -159,7 +160,7 @@ mruby marks its public functions with `MRB_API`. These are not among them. They 
 | `mrb_gc_each_live_object`, `mrb_obj_iv_set_force` | The references to it that are left, with `MRB_NO_BOXING` | `src/share.c` |
 | `mrb_objspace_each_objects`, the field `frozen` of a class | The classes of a Ractor's VM are closed to changes | `src/vm.c`, `src/code.c` |
 | `mrb_irep_incref`, the fields of `RProc` and `REnv`, `mrb_attr_reader`, `mrb_attr_writer` | A block or a method is put together in another VM | `src/code.c` |
-| `mrb_const_missing`, `mrb_exc_backtrace`, `mrb_exc_raise_with_cause`, `mrb_presym_max` | Names and exceptions between VMs | `src/code.c`, `src/message.c`, `src/ractor.c` |
+| `mrb_const_missing`, `mrb_autoload_path`, `mrb_exc_backtrace`, `mrb_exc_raise_with_cause`, `mrb_presym_max` | Names and exceptions between VMs | `src/code.c`, `src/message.c`, `src/ractor.c` |
 | `mrb_task_across_c_boundary`, `mrb_task_q_insert`, `mrb_task_q_delete`, `mrb_task_excl_enter`, `mrb_task_excl_exit`, the fields of `mrb->task` | Ractors that share a VM take turns | `src/guest.c`, `src/ractor.c` |
 | `mrb_hal_task_init`, `mrb_hal_task_final` | The timer of each VM | `ports/posix/hal.c` |
 | `mrb_task_excl_enter`, `mrb_task_enable_irq`, the fields of `mrb->task` and of the task that runs | The VM of the Ractors stays in its exclusion, and has a timer of its own on core 1 | `src/board.c` |

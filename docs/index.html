@@ -141,6 +141,7 @@ rake</code></pre>
 <div><dt><a href="../gems/picoruby-ractor/src/code.c">src/code.c</a></dt><dd>Copies blocks, classes, constants and methods to another VM. The largest file</dd></div>
 <div><dt><a href="../gems/picoruby-ractor/src/share.c">src/share.c</a></dt><dd>Reference counts of shared objects, <code>make_shareable</code>, the mark on moved objects</dd></div>
 <div><dt><a href="../gems/picoruby-ractor/src/table.c">src/table.c</a></dt><dd><code>Ractor::Table</code> and the bytes of long frozen Strings: what all VMs read in one place</dd></div>
+<div><dt><a href="../gems/picoruby-ractor/src/room.c">src/room.c</a></dt><dd>On boards with a VM for each Ractor: one waits for room in the heap while others are at work</dd></div>
 <div><dt><a href="../gems/picoruby-ractor/src/strmap.c">src/strmap.c</a></dt><dd>A table with strings as keys, for <code>code.c</code> and <code>vm.c</code></dd></div>
 <div><dt><a href="../gems/picoruby-ractor/include/ractor.h">include/ractor.h</a></dt><dd>What the C code of other gems can use. <code>sharing</code> and <code>socket</code> do</dd></div>
 <div><dt>ports/<a href="../gems/picoruby-ractor/ports/posix/hal.c">posix</a>, <a href="../gems/picoruby-ractor/ports/esp32/hal.c">esp32</a>, <a href="../gems/picoruby-ractor/ports/rp2350/hal.c">rp2350</a></dt><dd>Locks, threads, the clock and waiting for I/O on each platform. wasm uses <code>posix</code></dd></div>
