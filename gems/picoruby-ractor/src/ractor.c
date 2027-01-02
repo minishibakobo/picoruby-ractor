@@ -233,6 +233,7 @@ run_block(mrb_state *mrb, void *ud)
   struct outcome *o = ud;
   ractor *r = o->r;
   mrb_value pair = ractor_message_read(mrb, r->start, start_read, NULL);
+  ractor_room_give();
   ractor_message_free(r->start);
   r->start = NULL;
   mrb_value args = RARRAY_PTR(pair)[1];
@@ -256,7 +257,16 @@ pack_body(mrb_state *mrb, void *ud)
   return mrb_nil_value();
 }
 
-/* An exception that can not be sent as it is goes without its cause, or else as a RuntimeError with its text. */
+static mrb_value
+pack_text(mrb_state *mrb, void *ud)
+{
+  struct pack *p = ud;
+  p->v = mrb_exc_new_str(mrb, E_RUNTIME_ERROR, mrb_format(mrb, "%T: %v", p->v, p->v));
+  return pack_body(mrb, p);
+}
+
+/* NULL when there is no memory for any of it.
+ * An exception that can not be sent as it is goes without its cause, or else as a RuntimeError with its text. */
 static ractor_message *
 failure_message(mrb_state *mrb, mrb_value exc)
 {
@@ -269,10 +279,8 @@ failure_message(mrb_state *mrb, mrb_value exc)
     mrb_protect_error(mrb, pack_body, &p, &error);
     if (!error) return p.m;
   }
-  mrb_value text = mrb_format(mrb, "%T: %v", exc, exc);
-  p.v = mrb_exc_new_str(mrb, E_RUNTIME_ERROR, text);
   error = FALSE;
-  mrb_protect_error(mrb, pack_body, &p, &error);
+  mrb_protect_error(mrb, pack_text, &p, &error);
   return error ? NULL : p.m;
 }
 
@@ -411,14 +419,19 @@ ractor_main(void *arg)
   ractor *r = arg;
   struct outcome o = { r, NULL, false };
   bool failed = true, unsent = false;
+#if defined(RACTOR_ROOM)
+  ractor_vm *vm = ractor_room_open(ractor_message_bytes(r->start));
+#else
   ractor_vm *vm = ractor_vm_take_spare();
   if (vm == NULL) vm = ractor_vm_open();
+#endif
   if (vm) {
     vm->self = r;
     ractor_vm_now = vm;
     mrb_state *mrb = vm->mrb;
     mrb_bool error = FALSE;
     mrb_value v = mrb_protect_error(mrb, run_block, &o, &error);
+    ractor_room_give(); /* where it did not get so far */
     failed = error && !o.returned;
     if (error && o.returned) {
       /* its value can not leave the VM: that is told to who asks for it */
@@ -429,7 +442,11 @@ ractor_main(void *arg)
       o.result = ractor_failed_with(mrb, r, v);
     }
     /* The VM goes before the others hear of it: when `value` returns, its memory is free again. */
+#if defined(RACTOR_ROOM)
+    ractor_room_close(vm);
+#else
     ractor_vm_close(vm);
+#endif
   }
   r->unsent = unsent;
   ractor_end(r, o.result, failed);
@@ -601,7 +618,9 @@ ractor_wait_at(mrb_state *mrb, ractor_cond *cond, ractor_mutex *mutex, int64_t u
   }
 #endif
   (void)mrb;
+  ractor_room_idle(true);
   ractor_cond_wait(cond, mutex, until);
+  ractor_room_idle(false);
   return false;
 }
 
@@ -764,7 +783,10 @@ ractor_wait_fd(mrb_state *mrb, int fd, bool write, int64_t deadline)
   if (ractor_fd_wait(fd, write, now)) return mrb_true_value();
   if (deadline != RACTOR_FOREVER && deadline <= now) return mrb_nil_value();
   if (ractor_park_for_fd(mrb, fd, write, deadline)) return ractor_again(mrb);
-  return ractor_fd_wait(fd, write, deadline) ? mrb_true_value() : mrb_nil_value();
+  ractor_room_idle(true);
+  bool ready = ractor_fd_wait(fd, write, deadline);
+  ractor_room_idle(false);
+  return ready ? mrb_true_value() : mrb_nil_value();
 }
 
 /* Ractor.__wait_fd(fd, write, deadline) */
@@ -856,6 +878,8 @@ ractor_s_start(mrb_state *mrb, mrb_value klass)
   __atomic_add_fetch(&running, 1, __ATOMIC_ACQ_REL);
 #if RACTOR_VMS > 0
   bool started = ractor_guest_start(r);
+#elif defined(RACTOR_ROOM)
+  bool started = ractor_room_start(ractor_main, r);
 #else
   bool started = ractor_thread_start(ractor_main, r);
 #endif
@@ -1086,11 +1110,11 @@ ractor_value(mrb_state *mrb, mrb_value self)
   if (!mine) mrb_raise(mrb, ractor_error(mrb, "Error"), "Only the successor ractor can take a value");
   if (taken) mrb_raise(mrb, ractor_error(mrb, "Error"), "The value was already taken");
   mrb_value v = m ? ractor_message_take(mrb, m) : mrb_nil_value();
+  if ((r->unsent || r->failed) && !mrb_exception_p(v)) v = mrb_obj_value(mrb->nomem_err); /* there was no memory for it */
   if (r->unsent) mrb_exc_raise(mrb, v);
   if (!r->failed) return v;
   mrb_value e = mrb_exc_new_lit(mrb, ractor_error(mrb, "RemoteError"), "thrown by remote Ractor.");
   mrb_iv_set(mrb, e, MRB_IVSYM(ractor), self);
-  if (!mrb_exception_p(v)) v = mrb_obj_value(mrb->nomem_err); /* there was no memory for its VM */
   mrb_exc_raise_with_cause(mrb, e, v);
 }
 
@@ -1268,6 +1292,14 @@ kernel_at_exit(mrb_state *mrb, mrb_value self)
   mrb_raise(mrb, ractor_error(mrb, "IsolationError"), "can not call at_exit from non-main Ractors");
 }
 
+static void
+sleep_idle(int64_t us)
+{
+  ractor_room_idle(true);
+  ractor_sleep_us(us);
+  ractor_room_idle(false);
+}
+
 /* A VM without mruby-task has no sleep of its own. */
 static mrb_value
 kernel_sleep(mrb_state *mrb, mrb_value self)
@@ -1276,12 +1308,12 @@ kernel_sleep(mrb_state *mrb, mrb_value self)
   mrb_float sec = 0;
   if (mrb_get_args(mrb, "|f", &sec) == 0) {
     if (ractor_park_for_time(mrb, RACTOR_FOREVER)) return mrb_nil_value();
-    while (true) ractor_sleep_us(1000000);
+    while (true) sleep_idle(1000000);
   }
   if (sec < 0) mrb_raise(mrb, E_ARGUMENT_ERROR, "time interval must not be negative");
   int64_t start = ractor_now_us();
   if (ractor_park_for_time(mrb, start + (int64_t)(sec * 1000000))) return mrb_int_value(mrb, (mrb_int)(sec + 0.5));
-  ractor_sleep_us((int64_t)(sec * 1000000));
+  sleep_idle((int64_t)(sec * 1000000));
   return mrb_int_value(mrb, (mrb_int)((ractor_now_us() - start + 500000) / 1000000));
 }
 
@@ -1291,7 +1323,7 @@ kernel_sleep_ms(mrb_state *mrb, mrb_value self)
   (void)self;
   mrb_int ms;
   mrb_get_args(mrb, "i", &ms);
-  if (ms > 0 && !ractor_park_for_time(mrb, ractor_now_us() + (int64_t)ms * 1000)) ractor_sleep_us((int64_t)ms * 1000);
+  if (ms > 0 && !ractor_park_for_time(mrb, ractor_now_us() + (int64_t)ms * 1000)) sleep_idle((int64_t)ms * 1000);
   return mrb_int_value(mrb, ms);
 }
 

@@ -49,8 +49,6 @@ gems_final(mrb_state *mrb)
 
 /* ---- Kernel#require ---- */
 
-/* what the build answers to require; NULL where it has no picoruby-require. ractor_vm_gems.c */
-extern const char **const ractor_prebuilt;
 extern const bool ractor_has_threads;
 
 /* The files that the main Ractor has loaded, a line each. Only its thread writes them. */
@@ -107,7 +105,7 @@ require_loaded(mrb_state *mrb, mrb_value self)
   for (const char **p = ractor_prebuilt; p && *p; p++) {
     if (strcmp(*p, name) == 0) return mrb_false_value();
   }
-  if (loaded_p(name)) return mrb_false_value();
+  if (loaded_p(name) || ractor_constant_load(mrb, name)) return mrb_false_value();
   mrb_raisef(mrb, mrb_class_get(mrb, "LoadError"),
              "cannot load such file -- %s (in a Ractor: the main Ractor has to require it before it makes the Ractor)", name);
 }
@@ -214,6 +212,7 @@ ractor_vm_init_main(mrb_state *mrb)
   main_vm.mrb = mrb;
   main_vm.main = true;
   ractor_vm_now = &main_vm;
+  ractor_room_init();
 }
 
 bool

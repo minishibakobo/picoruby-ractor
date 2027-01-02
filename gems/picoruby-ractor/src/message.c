@@ -562,6 +562,9 @@ ractor_message_fit(ractor_message *m)
   if (p) m->data = p;
 }
 
+size_t ractor_message_bytes(const ractor_message *m) { return m->len; }
+uint8_t ractor_message_first(const ractor_message *m) { return m->data[0]; }
+
 ractor_message *
 ractor_message_build(mrb_state *mrb, bool move, void (*body)(writer *, void *), void *ud)
 {
@@ -936,7 +939,9 @@ ractor_message_read(mrb_state *mrb, ractor_message *m, mrb_value (*body)(reader 
   struct load l = { { .mrb = mrb, .m = m, .again = mrb_nil_value(), .scopes = mrb_nil_value() }, body, ud };
   mrb_bool error = FALSE;
   int ai = mrb_gc_arena_save(mrb);
+  bool room = ractor_room_take(mrb, m->len);
   mrb_value v = mrb_protect_error(mrb, load_body, &l, &error);
+  if (room) ractor_room_give();
   mrb_gc_arena_restore(mrb, ai);
   mrb_gc_protect(mrb, v);
   ractor_free(l.r.classes);

@@ -284,7 +284,11 @@ static void export_const(mrb_state *mrb, struct RClass *owner, mrb_sym name, mrb
 static void export_patch(struct reach *s, mrb_sym name);
 static void patch_export(mrb_state *mrb, const char *key, struct RClass *c, mrb_sym name, mrb_method_t m);
 static mrb_value install(mrb_state *mrb, const char *key);
-static bool isolated_p(ractor_message *m);
+static bool later_p(mrb_state *mrb, struct RClass *c, mrb_sym name);
+static bool install_later(mrb_state *mrb, struct RClass *c, const char *key);
+/* a constant whose message is at least so long waits until it is read; a smaller one costs less than the mark for it */
+#define LATER_MIN 1024
+#define LATER "ractor:"
 static void export_again(mrb_state *mrb, const char *key, size_t len);
 
 static void
@@ -484,7 +488,7 @@ reach_irep(struct reach *s, const mrb_irep *irep, uint32_t depth)
     case OP_GETMCNST: {
       struct RClass *owner, *base = i.op == OP_GETMCNST && last_reg == i.a ? last : NULL;
       if (i.op == OP_GETMCNST && base == NULL) break;
-      if (const_lookup(s, base, irep->syms[i.b], &owner)) {
+      if (const_lookup(s, base, irep->syms[i.b], &owner) && !later_p(mrb, owner, irep->syms[i.b])) {
         mrb_value v = mrb_const_get(mrb, mrb_obj_value(owner), irep->syms[i.b]);
         if (mrb_type(v) == MRB_TT_CLASS || mrb_type(v) == MRB_TT_MODULE) now = mrb_class_ptr(v);
         export_const(mrb, owner, irep->syms[i.b], v);
@@ -1777,11 +1781,12 @@ install_read(reader *r, void *ud)
     const char *inner = r_cstr(r);
     struct export *x = export_get(inner);
     if (x == NULL) continue;
-    bool isolated = isolated_p(x->m);
+    uint8_t what = ractor_message_first(x->m);
+    bool large = ractor_message_bytes(x->m) >= LATER_MIN;
     export_release(x);
-    if (isolated) continue; /* const_missing raises when it is read */
+    if (what == X_ISOLATED) continue; /* const_missing raises when it is read */
     int ai = mrb_gc_arena_save(mrb);
-    install(mrb, inner);
+    if (!large || what != X_VALUE || !install_later(mrb, c, inner)) install(mrb, inner);
     mrb_gc_arena_restore(mrb, ai);
   }
   r_methods(r, c);
@@ -1797,19 +1802,38 @@ install_read(reader *r, void *ud)
   return cv;
 }
 
-static mrb_value
-isolated_read(reader *r, void *ud)
+/* ---- large constants: mruby's autoload, with the name of the export as the file ---- */
+
+/* Whether name of c is a large constant that has not been read here yet. */
+static bool
+later_p(mrb_state *mrb, struct RClass *c, mrb_sym name)
 {
-  *(bool *)ud = r_u8(r) == X_ISOLATED;
-  return mrb_nil_value();
+  if (ractor_vm_now->main) return false;
+  mrb_value file = mrb_autoload_path(mrb, c, name, FALSE);
+  return mrb_string_p(file) && strncmp(RSTRING_CSTR(mrb, file), LATER, sizeof(LATER) - 1) == 0;
 }
 
+/* Leaves the constant that key names to the first time that it is read: most Ractors that a class goes to read few of
+ * its constants, and each has to keep a copy. False when it has to come now. */
 static bool
-isolated_p(ractor_message *m)
+install_later(mrb_state *mrb, struct RClass *c, const char *key)
 {
-  bool isolated = false;
-  ractor_message_read(ractor_vm_now->mrb, m, isolated_read, &isolated);
-  return isolated;
+  mrb_sym name = mrb_intern_cstr(mrb, last_sep(key) + 2);
+  if (ractor_vm_now->main || ractor_prebuilt == NULL) return false; /* without our require */
+  if (later_p(mrb, c, name)) return true;
+  if (mrb_const_defined_at(mrb, mrb_obj_value(c), name)) return false;
+  mrb_value args[2] = { mrb_symbol_value(name), mrb_str_new_cstr(mrb, join(mrb, LATER, key, "")) };
+  c->frozen = 0;
+  mrb_funcall_argv(mrb, mrb_obj_value(c), MRB_SYM(autoload), 2, args);
+  return true;
+}
+
+/* require, when it is for such a constant */
+bool
+ractor_constant_load(mrb_state *mrb, const char *file)
+{
+  if (strncmp(file, LATER, sizeof(LATER) - 1) != 0) return false;
+  return !mrb_undef_p(install(mrb, file + sizeof(LATER) - 1));
 }
 
 struct install { struct export *x; const char *key; };
@@ -1855,7 +1879,7 @@ ractor_exports_refresh(mrb_state *mrb)
     const char *key = RSTRING_CSTR(mrb, RARRAY_PTR(keys)[i]);
     struct export *x = export_get(key);
     bool stale = x && (uintptr_t)strmap_find(&vm->imported, key)->val != x->version;
-    bool isolated = stale && isolated_p(x->m);
+    bool isolated = stale && ractor_message_first(x->m) == X_ISOLATED;
     if (x) export_release(x);
     if (isolated) {
       /* a constant that holds something unshareable now: const_missing raises when it is read */
@@ -1935,10 +1959,13 @@ ractor_const_missing(mrb_state *mrb, mrb_value mod)
     mrb_exc_raise(mrb, mrb_exc_new_str(mrb, ractor_error(mrb, "IsolationError"), why));
   }
 
-  /* where the code is written, from the inside out; then in each ancestor; then at the top */
+  /* where the code is written, from the inside out, unless it says where (::A, B::A); then in each ancestor; then at
+   * the top */
   mrb_callinfo *ci = mrb->c->ci;
   while (ci > mrb->c->cibase && (ci->proc == NULL || MRB_PROC_CFUNC_P(ci->proc))) ci--;
-  for (const struct RProc *p = ci->proc; p && !MRB_PROC_CFUNC_P(p); p = p->upper) {
+  const struct RProc *code = ci->proc;
+  bool bare = code && !MRB_PROC_CFUNC_P(code) && attached(mrb, MRB_PROC_TARGET_CLASS(code)) == self;
+  for (const struct RProc *p = bare ? code : NULL; p && !MRB_PROC_CFUNC_P(p); p = p->upper) {
     mrb_value v = install_under(mrb, attached(mrb, MRB_PROC_TARGET_CLASS(p)), base);
     if (!mrb_undef_p(v)) return v;
   }

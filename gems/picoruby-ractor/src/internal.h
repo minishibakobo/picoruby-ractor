@@ -123,6 +123,11 @@ static inline bool ractor_park_for_fd(mrb_state *mrb, int fd, bool w, int64_t d)
 static inline mrb_value *ractor_guest_storage(void) { return NULL; }
 #endif
 
+/* room.c: the Ractors that have a VM each wait for room in the heap that all of these share */
+#if RACTOR_VMS == 0 && RACTOR_THREADS && defined(PICORB_ALLOC_ESTALLOC)
+#define RACTOR_ROOM 1
+#endif
+
 /* table.c: what all VMs read in one place */
 #ifndef RACTOR_SHARED_BYTES_MIN
 #define RACTOR_SHARED_BYTES_MIN 1024 /* a shorter String is copied as fast */
@@ -164,6 +169,7 @@ typedef struct ractor_vm {
   bool known_any;
   struct RClass *open;           /* Errno, where RACTOR_ERRNO_OPEN */
   struct RObject *signal_raised; /* for ractor_again to raise */
+  bool in_room;                  /* it has taken room (room.c) */
   bool main;
 } ractor_vm;
 #if defined(RACTOR_BY_CORE)
@@ -171,6 +177,30 @@ extern ractor_vm *ractor_vm_by_core[2];
 #define ractor_vm_now (ractor_vm_by_core[RACTOR_CORE_NOW])
 #else
 extern RACTOR_THREAD_LOCAL ractor_vm *ractor_vm_now;
+#endif
+
+/* what the build answers to require; NULL where it has no picoruby-require. ractor_vm_gems.c */
+extern const char **const ractor_prebuilt;
+
+#if defined(RACTOR_ROOM)
+#define RACTOR_ROOM_VM (128 * 1024)  /* what opening a VM takes: 136 KB with pointers of 32 bits */
+#define RACTOR_ROOM_MIN (8 * 1024)   /* a message shorter than this is read without waiting */
+void ractor_room_init(void);
+/* ractor_thread_start, ractor_vm_open and ractor_vm_close for the thread of a Ractor */
+bool ractor_room_start(void (*main)(void *), void *arg);
+/* ... until ractor_room_give, for a Ractor whose start is a message of so many bytes */
+ractor_vm *ractor_room_open(size_t bytes);
+void ractor_room_close(ractor_vm *vm);
+/* Around reading a message of so many bytes, where take says true. */
+bool ractor_room_take(mrb_state *mrb, size_t bytes);
+void ractor_room_give(void);
+/* Around a wait of this Ractor. */
+void ractor_room_idle(bool idle);
+#else
+static inline void ractor_room_init(void) {}
+static inline bool ractor_room_take(mrb_state *mrb, size_t bytes) { (void)mrb; (void)bytes; return false; }
+static inline void ractor_room_give(void) {}
+static inline void ractor_room_idle(bool idle) { (void)idle; }
 #endif
 
 /* vm.c: opening and closing the VM of a Ractor */
@@ -214,6 +244,8 @@ mrb_value ractor_message_take(mrb_state *mrb, ractor_message *m);
 /* [s, :name], made without a VM; the symbol is one of the build's. NULL when out of memory. */
 ractor_message *ractor_message_pair(ractor_shared *s, mrb_sym name);
 void ractor_message_fit(ractor_message *m);
+size_t ractor_message_bytes(const ractor_message *m);
+uint8_t ractor_message_first(const ractor_message *m);
 ractor_message *ractor_message_build(mrb_state *mrb, bool move, void (*body)(writer *, void *), void *ud);
 mrb_value ractor_message_read(mrb_state *mrb, ractor_message *m, mrb_value (*body)(reader *, void *), void *ud);
 
@@ -231,6 +263,8 @@ struct RClass *ractor_class_find(mrb_state *mrb, const char *path);
 void ractor_exports_refresh(mrb_state *mrb);
 /* table.c: after mrb_close */
 void ractor_views_close(ractor_vm *vm);
+/* Brings in the constant that require was asked for (install_later); false for a real file. */
+bool ractor_constant_load(mrb_state *mrb, const char *file);
 mrb_value ractor_const_missing(mrb_state *mrb, mrb_value mod);
 /* The classes known from now on are read again from this VM. */
 void ractor_export_begin(void);
