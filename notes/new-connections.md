@@ -43,11 +43,24 @@ commitは二分して `c70f9d8`(本体をそのままbuildする最初のcommit)
 | B | socketを渡す時に `@remote_host` を凍らせる | 没。受け取った側で書き換えられなくなり、他の変数には効かない |
 | C | `moved: :fast` | 没。残った参照が空のStringに見える |
 | D | `MRB_WORD_BOXING` | 没。速くRAMも少ないが、利用者のbuild全体の設定。64 bitでは大きい整数の計算とAOTが遅い |
-| E | `exp/recheck`(変わっていないclassを読み直さない) | 没。受け付けるのはmainのRactorでないので効かない |
+| E | `exp/recheck`(変わっていないclassを読み直さない) | この件には効かない。受け付けるのはmainのRactorでない。別の効き目が大きいので**採用**(3章) |
 
 Aで変わる事: socketを渡す前に取り出した住所などのStringは、渡した後も元の側で使える。
 
-## 3. 他の2つ
+## 3. mainからの `Ractor.new`
+
+mainのRactorで `Ractor.new` すると、毎回、blockが届くclassを全部読み直して送る。mainの版から同じ。classが大きいと遅い。`exp/recheck` はclassが変わったかを先に調べ、同じなら送らない。
+
+| | main | `2764279` | 今 |
+|---|---|---|---|
+| methodが約70のclassのmethodの中で `Ractor.new` と `value` (ms) | 15 | 12.7 | 0.14 |
+| picoruby-ractの `go`、mainから (ms) | — | 9.34 | 0.44 |
+| RP2350で2つ目の `go` が始まるまで (ms、模擬機) | — | 926 | 12 |
+| RP2350で `go` の横の10 msごとの仕事が遅れる最大 (ms、模擬機) | — | 456 | 6.9 |
+
+代わりにpicoruby-ractの最大のRAMが33.6→37.2 MBに増えた。classを変えた後に古い物が見えないかは、変え方29種を `2764279` と比べて同じだった。
+
+## 4. 他の2つ
 
 | 中央値 | main | `2764279` |
 |---|---|---|
@@ -72,7 +85,7 @@ Aで変わる事: socketを渡す前に取り出した住所などのStringは�
 
 `ports/posix` の外(ESP32とRP2350)のlockは変えていない。
 
-## 4. 検査で見つけて直した物
+## 5. 検査で見つけて直した物
 
 どれも `2764279` にもある。
 
@@ -83,3 +96,9 @@ Aで変わる事: socketを渡す前に取り出した住所などのStringは�
 | 32 bitの `test/untouched.rb` が5,079件を差し替えと言う | gccが32 bitで各objectに入れる自分の部品 `__x86.get_pc_thunk.*` を数えていた。上のcrashで、ここまで進んだ事が無かった | 数えない |
 | `rake quality:share` が動かない | 無くした設定の残り | 消した |
 | RP2350のbuild設定がpicoruby-ractの新しい版で止まる | Ractが要る4つのgemをRactorに入れる行が無い | `rp2350/build_config.rb` |
+| RP2350でRactorが1つも起動しない(`Out of memory` と出る) | 中で `proc` を呼んでいた。これは `mruby-proc-ext` のmethodで、このbuildには無い。起動時の例外は捨てて、代わりに `NoMemoryError` を見せていた | `Proc.new` にし、起動時の例外もそのまま伝える |
+| RP2350にRactを入れると `go` が `NoMemoryError` | classの読み直しと、RAM不足 | `exp/recheck` の採用と、Ractを入れる時はnetworkのgemを抜く |
+| `quality:gc_stress` の2件が600秒で終わらない | 1000個のRactorが毎回大きいclassを送る(1個1.4秒) | `exp/recheck` で全体が7〜8分になった |
+| `quality:tsan` でtrapの試験が25回に1回落ちる | 遅いと、待つ前にsignalが来て、例外が受ける所の外で上がる | 試験を直した |
+| ESP32のbuildが `Can't find (eval at` で止まる | Ruby 3.3からは `eval` の中の相対pathが解けない | `esp32/gems.rb` で `MRUBY_ROOT` から書く。READMEの手順の順も直した |
+| ESP32で `File.write` が無い | boardの `File` には無い | 試験は、無い時は配列から読む |
