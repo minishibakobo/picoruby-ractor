@@ -80,5 +80,6 @@ Aで変わる事: socketを渡す前に取り出した住所などのStringは�
 |---|---|---|
 | 32 bitの検査が `free(): invalid pointer` で時々落ちる | 1 KB以上の凍ったStringの中身はVMの確保(estalloc)なのに、`free` で返していた。estallocのbuildで長い凍ったStringを渡すと必ず起きる | `src/table.c`。同じ口で確保して返す。検査を足した |
 | `quality:asan` がPicoRubyのcompilerの報告2つで不合格 | methodかblockの中の `eval` が、名前の無い変数の0 byteを `NULL` とcopyする。このgemが無くても出る。本体は直せない | `test/each.rb` で、そのfileのその文言だけを既知とした |
+| 32 bitの `test/untouched.rb` が5,079件を差し替えと言う | gccが32 bitで各objectに入れる自分の部品 `__x86.get_pc_thunk.*` を数えていた。上のcrashで、ここまで進んだ事が無かった | 数えない |
 | `rake quality:share` が動かない | 無くした設定の残り | 消した |
 | RP2350のbuild設定がpicoruby-ractの新しい版で止まる | Ractが要る4つのgemをRactorに入れる行が無い | `rp2350/build_config.rb` |

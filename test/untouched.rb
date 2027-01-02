@@ -64,8 +64,9 @@ end
 abort 'no header of mruby in the records' if seen == 0
 wrong += lost.map { |line| "not found: #{line}" }
 
-# --- the functions
-defined = ->(file) { out('nm', '-g', file).lines.filter_map { |line| line.split.then { |w| w[-1].delete_prefix('_') if w[-2] =~ /\A[TDBRSV]\z/ } } }
+# --- the functions. Of those with this name GCC puts one of its own into each object, in 32 bits
+OF_GCC = /\A_*x86\.get_pc_thunk\./
+defined = ->(file) { out('nm', '-g', file).lines.filter_map { |line| line.split.then { |w| w[-1].delete_prefix('_') if w[-2] =~ /\A[TDBRSV]\z/ && w[-1] !~ OF_GCC } } }
 objects = Dir["#{build}/**/*.o"].reject { |file| file.start_with?("#{build}/host") }
 mine, rest = objects.partition { |file| file =~ %r{/picoruby-ractor[^/]*/|/picobrick-ractor/} }
 abort "no objects of these gems in #{build}" if mine.empty?
