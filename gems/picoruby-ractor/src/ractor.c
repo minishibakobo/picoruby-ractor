@@ -400,14 +400,14 @@ ractor_s_leave(mrb_state *mrb, mrb_value klass)
   mrb_get_args(mrb, "ob", &v, &ok);
   ractor *r = ractor_vm_now->self;
   if (!ok) {
-    ractor_end(r, ractor_failed_with(mrb, r, v), true);
+    ractor_guest_end(ractor_failed_with(mrb, r, v), true);
     return mrb_nil_value();
   }
   struct pack p = { v, NULL };
   mrb_bool error = FALSE;
   v = mrb_protect_error(mrb, pack_body, &p, &error);
   r->unsent = error;
-  ractor_end(r, error ? failure_message(mrb, v) : p.m, false);
+  ractor_guest_end(error ? failure_message(mrb, v) : p.m, false);
   return mrb_nil_value();
 }
 

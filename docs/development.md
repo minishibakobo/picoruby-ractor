@@ -28,6 +28,7 @@ Most of the time, `rake quality:test` is enough. It builds only what changed.
 | `safe_gems` in `mrbgem.rake` | `quality:lint` |
 | Any C code | `quality:asan` |
 | `src/table.c` | `quality:asan`, `quality:gc_stress`, `quality:tsan` |
+| `src/guest.c`, where a Ractor ends | `quality:settings` (its `bits32` build) or, as [on a Mac](#on-a-mac), a build with `RACTOR_ALLOC=estalloc`: only there all VMs share a heap of a fixed size |
 | `src/room.c` | `quality:settings` (its `bits32-own` build), and the tests in the [QEMU of the ESP32](../esp32/README.md) without `RACTOR_VMS`: it is there only where each Ractor has a VM of its own and all share a heap of a fixed size |
 | `src/message.c`, `src/code.c`, and any C code that makes an object while it holds another new one | `quality:asan`, `quality:gc_stress` |
 | Anything that concerns wasm | `quality:wasm` |
@@ -101,10 +102,12 @@ Read the log of each that does not end with 0. `bits32` and `bits32-own`, the la
 ```sh
 cd ../picoruby
 RACTOR_ALLOC=estalloc RACTOR_TARGET=estalloc MRUBY_CONFIG="$PWD/../picoruby-ractor/build_config/host.rb" rake all
-sh ../picoruby-ractor/test/run.sh build/estalloc/bin/picoruby
+PICORUBY_HEAP_SIZE=65536 sh ../picoruby-ractor/test/run.sh build/estalloc/bin/picoruby
 RACTOR_VMS=0 RACTOR_ALLOC=estalloc RACTOR_TARGET=estalloc-own MRUBY_CONFIG="$PWD/../picoruby-ractor/build_config/host.rb" rake all
-sh ../picoruby-ractor/test/run.sh build/estalloc-own/bin/picoruby
+PICORUBY_HEAP_SIZE=65536 sh ../picoruby-ractor/test/run.sh build/estalloc-own/bin/picoruby
 ```
+
+The heap of 6.4 MB that such a build has without `PICORUBY_HEAP_SIZE` (in KB) is too small for the program that runs the tests, with pointers of 64 bits: it takes about 8 MB.
 
 Then measure as in the section before this one, with nothing else running and the power connected. Three things are to be looked at: `new` and `constant` are to be as fast as on `6ef2acf`, `trip` and `pair` are to be as fast as there, and with `RACTOR_ALLOC=estalloc` in both builds and `-c memory`, the new one is to take less time than `2764279`. For the last one, leave out `RACTOR_WEB=1`.
 

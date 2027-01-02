@@ -88,6 +88,7 @@ ractor_message *ractor_failed_with(mrb_state *mrb, ractor *r, mrb_value exc);
 #endif
 #if RACTOR_VMS > 0
 bool ractor_guest_start(ractor *r);
+void ractor_guest_end(ractor_message *result, bool failed);
 /* Something came for in, with its lock held. */
 void ractor_host_ring(struct host *h, inbox *in);
 void ractor_host_leave(struct host *h);

@@ -11,6 +11,9 @@
 #if RACTOR_VMS > 0
 
 #include "task.h"
+#if defined(PICORB_ALLOC_ESTALLOC)
+#include "picorb_heap.h"
+#endif
 #if !RACTOR_THREADS
 /* hal.h of picoruby-machine, which does not go together with mruby/irep.h */
 void picorb_scheduler_service_add(mrb_state *mrb, void (*fn)(mrb_state *mrb, void *ud), void *ud);
@@ -45,6 +48,10 @@ struct host {
   int slices;                  /* since the descriptors were looked at */
   int computing;               /* how many of the ready tasks are not urgent */
   int64_t debt;                /* the microseconds that the urgent ones had more than those */
+#if defined(PICORB_ALLOC_ESTALLOC)
+  size_t much;                 /* so many bytes of a Ractor that ends are worth a collection */
+  size_t seen_bytes, seen_live; /* the counts of the collector when it was last looked at */
+#endif
 #if !RACTOR_THREADS
   bool in_turn;
 #endif
@@ -62,6 +69,9 @@ struct guest {
   int fd;
   bool write;
   struct guest *fd_next;
+  bool leaves;                 /* it has ended, and others hear of it when its memory is free: */
+  bool failed;
+  ractor_message *result;
 };
 
 static struct host hosts[RACTOR_VMS];
@@ -283,6 +293,66 @@ guest_body(mrb_state *mrb, void *ud)
   return mrb_nil_value();
 }
 
+/* All VMs take their memory from one heap of a fixed size, and each can only collect its own garbage. This one may have
+ * nothing to run after a Ractor has ended, and then it would keep what that one has left: another VM would be out of
+ * memory with the heap full of garbage. So a Ractor that took much is cleared away before others hear of its end, as
+ * where each has a VM of its own (ractor_main).
+ *
+ * The collector counts the bytes since its last round. What it has found in use in a round may be garbage now, and its
+ * size is not known: so a round since the last look counts as much. That is at most one more round for each. */
+#if defined(PICORB_ALLOC_ESTALLOC)
+#define MUCH_OF_HEAP 16 /* a part of this */
+
+static void
+memory_look(struct host *h)
+{
+  h->seen_bytes = h->vm->mrb->gc.malloc_increase;
+  h->seen_live = h->vm->mrb->gc.live_after_mark;
+}
+
+static bool
+took_much(struct host *h)
+{
+  const mrb_gc *gc = &h->vm->mrb->gc;
+  bool much = gc->malloc_increase >= h->much || gc->malloc_increase < h->seen_bytes || gc->live_after_mark != h->seen_live;
+  if (!much) h->seen_bytes = gc->malloc_increase;
+  return much;
+}
+
+static void
+memory_init(struct host *h)
+{
+  ESTALLOC_STAT stat;
+  h->much = picorb_heap_stat(&stat) == 0 ? stat.total / MUCH_OF_HEAP : SIZE_MAX;
+  memory_look(h);
+}
+
+static void
+memory_clear(struct host *h)
+{
+  mrb_full_gc(h->vm->mrb);
+  memory_look(h);
+}
+#else
+static bool took_much(struct host *h) { (void)h; return false; }
+static void memory_init(struct host *h) { (void)h; }
+static void memory_clear(struct host *h) { (void)h; }
+#endif
+
+/* The Ractor that runs has ended, with this result. */
+void
+ractor_guest_end(ractor_message *result, bool failed)
+{
+  struct guest *g = guest_now();
+  if (!took_much(g->r->in->host)) {
+    ractor_end(g->r, result, failed);
+    return;
+  }
+  g->leaves = true;
+  g->result = result;
+  g->failed = failed;
+}
+
 static void
 guest_free(mrb_state *mrb, struct guest *g)
 {
@@ -291,7 +361,11 @@ guest_free(mrb_state *mrb, struct guest *g)
   *g->prev = g->next;
   if (g->next) g->next->prev = g->prev;
   g->r->in->guest = NULL;
-  if (!g->r->ended) ractor_end(g->r, NULL, true); /* there was no memory to start or to end it */
+  if (g->leaves) {
+    memory_clear(g->r->in->host);
+    ractor_end(g->r, g->result, g->failed);
+  }
+  else if (!g->r->ended) ractor_end(g->r, NULL, true); /* there was no memory to start or to end it */
   ractor_shared_release(&g->r->head);
   ractor_free(g);
 }
@@ -481,7 +555,10 @@ host_turn(struct host *h)
     h->debt += urgent ? took : -took;
     if (h->debt < 0) h->debt = 0;
   }
-  if (t->status == MRB_TASK_STATUS_DORMANT) guest_free(mrb, g);
+  if (t->status == MRB_TASK_STATUS_DORMANT) {
+    mrb_gc_arena_restore(mrb, ai);
+    guest_free(mrb, g);
+  }
   else if (g->waits == RUNS) h->computing++;
   else if (g->deadline < h->next) h->next = g->deadline;
   mrb_gc_arena_restore(mrb, ai);
@@ -588,6 +665,7 @@ host_open(struct host *h)
   ractor_vm_now = before;
   h->vm = vm;
   h->next = RACTOR_FOREVER;
+  memory_init(h);
   if (!error && host_start(h)) return true;
   if (!error) ractor_hal_tick_stop(vm->mrb);
   ractor_vm_close(vm);

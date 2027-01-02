@@ -76,6 +76,32 @@ class RoomTest < Picotest::Test
     GC.start
     assert_equal 3, Ractor.new { 1 + 2 }.value
   end
+
+  def free_memory
+    GC.start
+    PicoRubyVM.memory_statistics[:free]
+  end
+
+  # Its memory is there for the others when they hear of its end, also where it shares its VM and nothing runs there any more.
+  def test_the_memory_of_one_that_ended_is_free
+    skip "the memory of this build has no limit of its own" unless limited_heap?
+    Ractor.new { 1 }.value
+    before = free_memory
+    rows = before / 3000
+    left = []
+    assert_equal rows, Ractor.new(rows) { |n| Array.new(n) { |i| "x" * 900 + i.to_s }.size }.value
+    left << free_memory
+    error = begin
+      Ractor.new(rows) { |n| raise Array.new(n) { |i| "x" * 900 + i.to_s }.size.to_s }.value
+    rescue Ractor::RemoteError => e
+      e.cause.message
+    end
+    assert_equal rows.to_s, error
+    left << free_memory
+    assert_equal rows / 2, Ractor.new(Array.new(rows / 2) { |i| "x" * 900 + i.to_s }) { |given| given.size }.value
+    left << free_memory
+    assert_equal [], left.select { |free| free < before - before / 10 }
+  end
 end
 
 ROOM_NAMES = Ractor.make_shareable(Array.new(400) { |i| "outer #{i}" })
