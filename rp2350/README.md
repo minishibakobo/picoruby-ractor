@@ -4,13 +4,19 @@ R2P2 runs on core 0, as it always does, with the USB, the radio and the UARTs. C
 
 ## Build
 
-You need CRuby, CMake and the Arm GNU toolchain (`arm-none-eabi-gcc`), and a checkout of PicoRuby `bfe79ff` with its submodules. Nothing in it is changed, except for `build/`.
+You need CRuby, CMake and the Arm GNU toolchain (`arm-none-eabi-gcc`), and a checkout of PicoRuby `bfe79ff` with its submodules. This gem changes nothing in it, except for `build/`.
 
 ```sh
 ruby rp2350/firmware.rb ../picoruby
 ```
 
 It prints the path of the UF2. With `PICORUBY_RACT=../picoruby-ract`, the firmware has `go { }` too.
+
+PicoRuby's own `picoruby-socket` patches one file of lwIP there when it builds for these boards, and then `test/untouched.rb` of the tests for Linux says so. Put it back with this, or use a checkout of its own for the boards.
+
+```sh
+git -C ../picoruby/mrbgems/picoruby-r2p2/lib/pico-sdk/lib/lwip checkout src/apps/http/altcp_proxyconnect.c
+```
 
 ## Writing to the flash
 
