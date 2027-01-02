@@ -198,9 +198,9 @@ class SharingTest < Picotest::Test
           l.update(*k) { to << (go = Ractor::Port.new); go.receive(timeout: 3) || :late }
         end
         go = port.receive
-        kill = IO.popen("sleep 0.1; kill -INT $PPID")
-        message = error_of(&wait)&.message
-        kill.read
+        kill = nil # inside of error_of, for on a slow machine the signal may come before the wait
+        message = error_of { kill = IO.popen("sleep 0.1; kill -INT $PPID"); wait.call }&.message
+        kill&.read
         go << :on
         [message, r.value]
       end
