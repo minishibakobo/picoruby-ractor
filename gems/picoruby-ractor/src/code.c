@@ -1155,13 +1155,31 @@ as_exported_p(mrb_state *mrb, const char *path, struct RClass *c)
  * made when a round comes to the first such class: a Ractor that needs none does not pay for it.
  *
  * It counts methods by their address. So that no other can get the address of one that is gone, the objects are kept. */
-struct look { uint64_t h; mrb_value objects; };
+struct look { uint64_t h; mrb_value objects, known; mrb_int at; };
 
 static void
 look_add(struct look *l, uintptr_t v)
 {
   l->h = (l->h ^ v) * 1099511628211u;
   l->h ^= l->h >> 32;
+}
+
+/* ractor_shareable_p, but what was shareable in the last look, and is the same object, still is: nothing in it can change.
+ * To walk through a large constant at each Ractor.new would take long, and memory too. They come in the same order. */
+static bool
+look_shareable(mrb_state *mrb, struct look *l, mrb_value v)
+{
+  ractor_vm *vm = ractor_vm_now;
+  mrb_int n = vm->known_any ? RARRAY_LEN(vm->known) : 0;
+  bool known = false;
+  for (mrb_int k = 0; !known && k < n; k++) {
+    mrb_int i = (l->at + k) % n;
+    known = mrb_ptr(RARRAY_PTR(vm->known)[i]) == mrb_ptr(v);
+    if (known) l->at = i + 1;
+  }
+  if (!known && !ractor_shareable_p(mrb, v)) return false;
+  mrb_ary_push(mrb, l->known, v);
+  return true;
 }
 
 static void
@@ -1188,7 +1206,7 @@ look_value(mrb_state *mrb, struct look *l, mrb_value v, bool shareable)
     return;
   default:
     look_add(l, (uintptr_t)mrb_ptr(v));
-    if (shareable) look_add(l, ractor_shareable_p(mrb, v));
+    if (shareable) look_add(l, look_shareable(mrb, l, v));
     mrb_ary_push(mrb, l->objects, v);
   }
 }
@@ -1300,7 +1318,7 @@ exports_count(size_t *cap)
 static void
 look(mrb_state *mrb, struct look *l)
 {
-  *l = (struct look){ 14695981039346656037u, mrb_ary_new(mrb) };
+  *l = (struct look){ 14695981039346656037u, mrb_ary_new(mrb), mrb_ary_new(mrb), 0 };
   struct RClass *roots[PATCH_ROOTS];
   patch_roots(mrb, roots);
   for (int i = 0; i < PATCH_ROOTS; i++) {
@@ -1329,6 +1347,13 @@ look(mrb_state *mrb, struct look *l)
     }
     mrb_gc_arena_restore(mrb, ai);
   }
+  ractor_vm *vm = ractor_vm_now;
+  if (!vm->known_any) {
+    vm->known = mrb_ary_new(mrb);
+    mrb_gc_register(mrb, vm->known);
+    vm->known_any = true;
+  }
+  mrb_ary_replace(mrb, vm->known, l->known);
 }
 
 static bool
@@ -1344,7 +1369,7 @@ as_before_p(mrb_state *mrb)
   return l.h == vm->stamp;
 }
 
-/* Whether a class is there for the Ractors as it is now. */
+/* Whether a class or another constant is there for the Ractors as it is now. */
 static bool
 export_stands(mrb_state *mrb, const char *path)
 {
@@ -1498,7 +1523,7 @@ export_const(mrb_state *mrb, struct RClass *owner, mrb_sym name, mrb_value v)
       return;
     }
   }
-  if (!export_due(mrb, key)) return;
+  if (export_stands(mrb, key) || !export_due(mrb, key)) return;
   struct constant k = { owner, name, v };
   if (ractor_shareable_p(mrb, v)) {
     mrb_bool error = FALSE;

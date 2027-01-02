@@ -4,6 +4,9 @@ class FrozenTest < Picotest::Test
   LONG = Ractor.make_shareable("héllo wörld " * 500)
   ROWS = Ractor.make_shareable((0...2000).map { |i| [i, "row #{i} is rather long to be embedded"] })
 
+  # What making these left behind: a VM can not collect it for another, and a board has no memory to spare.
+  def setup = GC.start
+
   def test_every_ractor_reads_it
     sums = Array.new(8) { |n| Ractor.new(n) { |k| (0...3000).sum { |i| TABLE["key#{i}"]["id"] } + TABLE["key#{k}"]["tags"].size } }.map(&:value)
     assert_equal [2999 * 1500 + 4] * 8, sums

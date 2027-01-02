@@ -160,6 +160,8 @@ typedef struct ractor_vm {
   uint64_t stamp;
   size_t stamped_n;              /* how many exports there were */
   mrb_value stamped_objects;
+  mrb_value known;               /* those of them that are shareable, once known_any */
+  bool known_any;
   struct RClass *open;           /* Errno, where RACTOR_ERRNO_OPEN */
   struct RObject *signal_raised; /* for ractor_again to raise */
   bool main;
