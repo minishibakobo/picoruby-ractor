@@ -56,7 +56,7 @@ lines.join("\n")   # TypeError. With moved: :fast, you get an empty line
 What this costs depends on how the build stores values.
 
 - `MRB_WORD_BOXING`, which PicoRuby's own configs for the host and for microcontrollers use: nothing. The type is in the object itself.
-- `MRB_NO_BOXING`: each message that moves a String, an Array, a Hash or the like looks through the objects of the sender's VM once and corrects the references that are left. The more objects the VM has, the longer a move takes. Three kinds of references are not reached and may still look like an empty object: the keys of a Hash, the members of a Set, and the values of a Hash that has a key of a class other than String, Symbol, Integer, Float, `true`, `false` and `nil`.
+- `MRB_NO_BOXING`: each message that moves a String, an Array, a Hash or the like looks through the objects of the sender's VM once and corrects the references that are left. The more objects the VM has, the longer a move takes. Three kinds of references are not reached and may still look like an empty object: the keys of a Hash, the members of a Set, and the values of a Hash that has a key of a class other than String, Symbol, Integer, Float, `true`, `false` and `nil`. To move a socket does not look through the VM: a server does that for each connection.
 
 If a program with `MRB_NO_BOXING` moves often and has many objects, you can turn the check off. References in local variables still raise an exception.
 

@@ -64,6 +64,31 @@ class RactorSocketTest < Picotest::Test
     end
   end
 
+  # A String in a variable of the socket, as the address of the other end, goes along as a copy. What else is there moves.
+  def test_what_a_moved_socket_carries
+    with_server do |server, port|
+      s = TCPSocket.new("127.0.0.1", port)
+      c = server.accept
+      host = c.remote_host
+      long = "x" * 5000
+      list = ["in a list"]
+      c.instance_variable_set(:@long, long)
+      c.instance_variable_set(:@list, list)
+      r = Ractor.new do
+        io = Ractor.receive
+        io.remote_host << "!"
+        io.instance_variable_get(:@long) << "y"
+        [io.remote_host, io.instance_variable_get(:@long).size, io.instance_variable_get(:@list)]
+      end
+      r.send(c, move: true)
+      assert_equal ["127.0.0.1!", 5001, ["in a list"]], r.value
+      assert_equal ["127.0.0.1", 5000], [host, long.size]
+      assert_raise(Ractor::MovedError) { list.size }
+      assert_raise(Ractor::MovedError) { c.remote_host }
+      s.close
+    end
+  end
+
   def test_a_copy_is_refused_and_leaves_the_socket
     with_server do |server, port|
       s = TCPSocket.new("127.0.0.1", port)

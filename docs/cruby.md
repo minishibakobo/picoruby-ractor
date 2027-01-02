@@ -40,6 +40,7 @@ These are the differences that we found in this version.
 As in CRuby, something passed with `move: true` raises an exception when you use it through a reference that is left in an array or an instance variable. Calling a method on it raises `Ractor::MovedError`, and passing it to a method written in C raises `TypeError`. These cases do not raise.
 
 - Code that only rearranges elements without looking at them, such as `[*list]`. CRuby is the same, and using the element that is left raises
+- A String in an instance variable of a socket, such as the address that `remote_host` gives. It goes over with the socket as a copy, and whoever held it before can go on using it
 - Code that splits a moved array into block parameters, such as `rows.each { |id, name| }`. CRuby 4.1.0 is the same: `name` becomes `nil`, and using `id` raises
 - A build with [the setting that puts speed first](build.md#checking-for-uses-after-a-move). A reference that is left may be treated as an empty string or array
 

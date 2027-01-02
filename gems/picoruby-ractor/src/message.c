@@ -39,6 +39,7 @@ struct writer {
   mrb_value *moved;
   size_t moved_n, moved_cap;
   bool move, again;
+  bool carried; /* in a variable of a socket that moves: see leaves_p */
   bool key;     /* the bytes are to be compared: nothing that eql? does not look at */
   int depth;
   mrb_value keep; /* what was made only to be written; see w_new */
@@ -274,6 +275,15 @@ made_in_c_p(mrb_state *mrb, mrb_value v)
   return hidden;
 }
 
+/* Whether v goes away from here with this message. A String in a variable of a socket does not: it goes over as a copy.
+ * Each socket from TCPServer#accept has one, the address of the other end, and with MRB_NO_BOXING a String that moves
+ * has the whole VM looked through (ractor_moved_from_references): a server did that for each connection. */
+static bool
+leaves_p(writer *w, mrb_value v)
+{
+  return w->move && !mrb_frozen_p(mrb_basic_ptr(v)) && !(w->carried && mrb_type(v) == MRB_TT_STRING);
+}
+
 /* v is to be left as a Ractor::MovedObject when the message is done. */
 static void
 w_moves(writer *w, mrb_value v)
@@ -288,7 +298,7 @@ w_string(writer *w, mrb_value v, uint8_t frozen)
   struct RString *s = mrb_str_ptr(v);
   ractor_shared *bytes = frozen ? ractor_bytes_of(w->mrb, v) : NULL; /* may find out more for the flags */
   uint32_t flags = s->flags & (w->key ? MRB_STR_ENCODING_MASK : MRB_STR_CODERANGE_MASK | MRB_STR_ENCODING_MASK);
-  if (w->move && !frozen && ractor_str_handover_p(s)) {
+  if (leaves_p(w, v) && ractor_str_handover_p(s)) {
     w_u8(w, T_STR_MOVED);
     w_u32(w, w_ref(w, (struct ref){ .str = s->as.heap.ptr, .len = s->as.heap.len, .capa = s->as.heap.aux.capa }));
   }
@@ -330,7 +340,7 @@ w_object(writer *w, mrb_value v)
     return;
   }
   if (w_seen(w, mrb_ptr(v))) return;
-  if (w->move && !frozen && mrb_type(v) != MRB_TT_CDATA) w_moves(w, v);
+  if (leaves_p(w, v) && mrb_type(v) != MRB_TT_CDATA) w_moves(w, v);
 
   switch (mrb_type(v)) {
   case MRB_TT_STRING:
@@ -409,7 +419,10 @@ w_object(writer *w, mrb_value v)
       w->refs[at].parcel = kind->pack(mrb, v);
       w_u32(w, at);
       w_class(w, mrb_obj_class(mrb, v));
+      bool carried = w->carried;
+      w->carried = true;
       w_ivars(w, v);
+      w->carried = carried;
       w_moves(w, v);
       return;
     }
