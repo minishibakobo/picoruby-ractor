@@ -2,14 +2,9 @@
 
 > **For** users of this gem (people who use Ractors in their own apps)
 
-This gem is made so that you write the same code as for CRuby. How far that goes changes whenever this gem, PicoRuby or CRuby changes. This page is the result of comparing a slightly older version of this gem on PicoRuby `bfe79ff` with CRuby 4.1.0 (on Linux, with the default settings). To find out whether your code meets one of these differences, use the [lint](lint.md).
+This gem is made so that you write the same code as for CRuby. How far that goes changes whenever this gem, PicoRuby or CRuby changes. This page is the result of comparing this gem on PicoRuby `bfe79ff` with CRuby 4.1.0 (on Linux, with the default settings), with small programs that check arguments, return values, exceptions and message passing one at a time, and with the Ractor tests that come with CRuby (`bootstraptest/test_ractor.rb`). [Working on this gem](development.md#what-to-run-after-a-change) has the commands. To find out whether your code meets one of these differences, use the [lint](lint.md).
 
-In this combination, the classes and methods are the same as CRuby's, apart from the added `Ractor.supports?`.
-
-| What we compared | Same result |
-|---|---|
-| Small programs that check arguments, return values, exceptions and message passing one at a time | 173 to 174 of 207 (the result of one of them changes from run to run) |
-| The Ractor tests that come with CRuby (`bootstraptest/test_ractor.rb`) | 133 of 216 (run the same way, CRuby itself passes 210) |
+In this combination, the classes and methods are the same as CRuby's, apart from what is added: `Ractor.supports?`, `Ractor.pause` ([for boards](../rp2350/README.md#writing-to-the-flash)) and `Ractor::Table`.
 
 ## Same code, different behavior
 

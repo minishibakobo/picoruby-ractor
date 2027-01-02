@@ -102,11 +102,9 @@ Ractor.new { Ractor.supports?(:socket) ? TCPSocket.new("127.0.0.1", 80) : nil }
 - CRuby does not have this method. If your code also runs on CRuby, load `cruby/ractor_supports.rb`.
 - The lint understands `if`, `unless`, `?:`, `&&`, `||` and `return unless`. It understands `RUBY_ENGINE == "ruby"` in the same way.
 
-## How many of the differences from CRuby it reports
+## Which differences from CRuby it does not report
 
-When we compared this gem with CRuby 4.1.0 on 207 small programs, 34 gave a different result (PicoRuby `bfe79ff`, the default settings of Linux). The lint reports 22 of them. **That is not all, so code without a report may still behave differently.**
-
-The rest are differences that meet one of these conditions.
+**The lint does not report all [differences from CRuby](cruby.md), so code without a report may still behave differently.** These are the ones that it leaves out.
 
 | Condition | Examples in this version |
 |---|---|

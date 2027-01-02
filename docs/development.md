@@ -39,10 +39,6 @@ Most of the time, `rake quality:test` is enough. It builds only what changed.
 
 The tests end with the number that passed, and the number that were skipped, with the reasons.
 
-```
-102 tests: 99 passed, 3 skipped, 0 failed
-```
-
 A test that cannot run on a platform skips itself with `skip "reason"`. A test that ends without checking anything counts as failed. The tests for sockets and the web server run only in the builds that have them (`web` and `tsan`). Other builds print one line that says so.
 
 `quality:tsan` counts what ThreadSanitizer says in every test, also in those that pass, and fails when it is new. Known are the races of two functions that touch the tasks of a VM from another thread: `mrb_tick`, the timer of mruby-task, whose flags and queue the VM reads without a lock, and `host_signal` in `src/guest.c`, which sets the same flag in the same way to ask a computing VM to let others run.
@@ -51,7 +47,7 @@ A test that cannot run on a platform skips itself with `skip "reason"`. A test t
 
 `quality:gc_stress` finds objects that are not protected from the GC. It runs a full GC at every allocation. The `bits32` build of `quality:settings`, with its small heap, finds them faster if the GC happens to run in the right place, but it misses those that break only while memory grows. What `bits32` and `bits32-own` are for is the behavior when memory runs out, the second with a VM for each Ractor, as on the ESP32.
 
-`quality:compat` runs 207 small programs on CRuby and on this gem, and prints each one whose result differs. It is not a tool to check your own app. That is the [lint](lint.md).
+`quality:compat` runs the small programs of `compat/probes.rb` on CRuby and on this gem, and prints each one whose result differs. It is not a tool to check your own app. That is the [lint](lint.md).
 
 To run the Ractor tests that come with CRuby, pass `bootstraptest/test_ractor.rb` from the CRuby source.
 
@@ -59,20 +55,20 @@ To run the Ractor tests that come with CRuby, pass `bootstraptest/test_ractor.rb
 ruby compat/bootstraptest.rb /path/to/test_ractor.rb /path/to/ruby ../picoruby/build/ractor/bin/picoruby result.json
 ```
 
-## Measuring again
+## Measuring
 
-These are the tasks for the sections of [Measurements](benchmarks.md). Those that compare with CRuby need `CRUBY`.
+The documents have no numbers for speed and memory, as these change with the machine and the versions. Measure on the machine that you care about, with nothing else running. The tasks that compare with CRuby need `CRUBY`.
 
-| Section | Task |
+| What | Task |
 |---|---|
-| Compared with CRuby | `speed:compare` |
-| Compared with programs without Ractors | `speed:worth` |
-| Fiber, Task and Ractor compared | `speed:which`. The table by the weight of a job is `bench/worth/when.rb` |
-| Servers | `speed:http` (needs wrk), `speed:websocket`. The tables of [picobrick-ractor](../examples/picobrick-ractor) are `speed:picobrick` (needs wrk) |
+| Creating, messages, memory and computation, next to CRuby | `speed:compare` |
+| Whole programs, next to the same without Ractors | `speed:worth` |
+| Fiber, Task and Ractor | `speed:which`. From what weight of a job on a Ractor pays off is `bench/worth/when.rb` |
+| Servers | `speed:http` (needs wrk), `speed:websocket`, and for [picobrick-ractor](../examples/picobrick-ractor) `speed:picobrick` (needs wrk) |
 | Passing a large table | `speed:share` |
 | Two builds of this gem beside each other | `bench/beside.rb`, see below |
 | Running for a long time | `load:ractors`, `load:server` (needs wrk) |
-| The wasm table in [Building](build.md#wasm) | `speed:wasm` |
+| wasm, with one thread and with more | `speed:wasm` |
 
 To see whether a change made something slower, put the build from before it next to the one with it. `bench/beside.rb` runs them in turn, on Linux or a Mac, and prints speed and memory. This one needs wrk.
 
@@ -107,7 +103,7 @@ RACTOR_VMS=0 RACTOR_ALLOC=estalloc RACTOR_TARGET=estalloc-own MRUBY_CONFIG="$PWD
 PICORUBY_HEAP_SIZE=65536 sh ../picoruby-ractor/test/run.sh build/estalloc-own/bin/picoruby
 ```
 
-The heap of 6.4 MB that such a build has without `PICORUBY_HEAP_SIZE` (in KB) is too small for the program that runs the tests, with pointers of 64 bits: it takes about 8 MB.
+The heap of 6.4 MB that such a build has without `PICORUBY_HEAP_SIZE` (in KB) is too small for the program that runs the tests, with pointers of 64 bits.
 
 Then measure as in the section before this one, with nothing else running and the power connected. Three things are to be looked at: `new` and `constant` are to be as fast as on `6ef2acf`, `trip` and `pair` are to be as fast as there, and with `RACTOR_ALLOC=estalloc` in both builds and `-c memory`, the new one is to take less time than `2764279`. For the last one, leave out `RACTOR_WEB=1`.
 
@@ -149,7 +145,7 @@ A platform needs functions for locks, waiting, threads, the clock, memory and a 
 
 ## Moving to another version of PicoRuby
 
-The tests find what changed. Nothing of PicoRuby is changed, but some of what the gem uses is not in mruby's public interface. The list, with the reasons, is in [The parts of mruby that are not public](#the-parts-of-mruby-that-are-not-public). Run `quality:test`, `quality:settings`, `quality:lint`, `quality:compat` and `quality:wasm`, and update every `bfe79ff` in the documents, together with the examples and numbers that depend on it. For the gems in `safe_gems`, check that their C code has no new `static` state.
+The tests find what changed. Nothing of PicoRuby is changed, but some of what the gem uses is not in mruby's public interface. The list, with the reasons, is in [The parts of mruby that are not public](#the-parts-of-mruby-that-are-not-public). Run `quality:test`, `quality:settings`, `quality:lint`, `quality:compat` and `quality:wasm`, and update every `bfe79ff` in the documents, together with the examples that depend on it. For the gems in `safe_gems`, check that their C code has no new `static` state.
 
 For another version of picobrick, change the commit and the SHA-256 of the files in `examples/picobrick-ractor/mrbgem.rake`, and the commits in `build_config/`. If they do not match, the build stops.
 
@@ -184,5 +180,7 @@ mruby marks its public functions with `MRB_API`. These are not among them. They 
 - When each request needs heavy computation and there are many, clients that keep sending get ahead, and others wait long.
 - `IO.select` inside a Ractor is that of mruby-io. While it waits, the other Ractors of its VM stand still.
 - The main VM looks at its sockets about every 4 ms when it is idle (the picoruby-socket of PicoRuby `bfe79ff`).
-- With `RACTOR_ALLOC=estalloc`, all VMs take their memory from one heap with one lock. Four Ractors that make many objects at once took about 7 times as long as with the allocator of the C library (180 ms and 26 ms). PicoRuby has no public way to give each VM a heap of its own. The default on PCs and Linux is the C library
-- With 4,000 waiting connections, the number of requests per second was 20 to 30% lower than with 1,000 (three shared VMs).
+- With `RACTOR_ALLOC=estalloc`, all VMs take their memory from one heap with one lock. Ractors that make many objects at once are much slower there than with the allocator of the C library. PicoRuby has no public way to give each VM a heap of its own. The default on PCs and Linux is the C library.
+- There too, a VM that shares the heap collects all its garbage each time a Ractor ends that took a sixteenth of the heap or more (`MUCH_OF_HEAP` in `src/guest.c`). After a round of the GC it has to look through the whole heap to tell, so with much data that stays, the end of a Ractor takes longer.
+- With a VM for each Ractor on a board, the room that one needs is a guess from the length of its message (`src/room.c`). Where the heap is hardly enough for a single one, a Ractor can still end with `NoMemoryError`, and one that never ends and never waits holds up the start of others for up to 10 seconds.
+- With thousands of waiting connections, a server answers fewer requests per second than with fewer.

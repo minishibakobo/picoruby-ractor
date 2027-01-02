@@ -2,7 +2,7 @@
 
 > **For** users of this gem (people who use Ractors in their own apps)
 
-If you use the defaults, you do not need this page. Read it when you choose the number of VMs, or pass large data. It describes how the gem of this commit works, and values measured with PicoRuby `bfe79ff`. None of this is a promise to the outside, so it may change.
+If you use the defaults, you do not need this page. Read it when you choose the number of VMs, or pass large data. It describes how the gem of this commit works with PicoRuby `bfe79ff`. None of this is a promise to the outside, so it may change.
 
 ## The settings change how it works
 
@@ -11,14 +11,14 @@ For your Ractors, this gem sets up VMs (a VM is what runs the Ruby code) apart f
 | | `vms: 0` (a VM for each Ractor) | `vms: 1` or more (Ractors share VMs; the default on PCs, Linux and single-threaded wasm) |
 |---|---|---|
 | Number of VMs | One for each Ractor | A fixed number, which the Ractors share |
-| Memory for one waiting Ractor (64 bits) | about 200 KB | about 5 KB |
-| Create one and receive its value | about 560 µs | about 35 µs |
+| Memory for one waiting Ractor | A whole VM, and the stack of a thread | A task of the VM: a small part of that |
+| Creating one | Opens a VM and starts a thread | Makes a task in a VM that is there |
 | Computations that run at the same time | As many as there are cores | As many as there are VMs |
 | Whether a wait never stops the others, however you wait | It never does | [There are exceptions](#waits-that-stop-a-shared-vm) |
 
 You write the same code for both, and on PCs both pass the same tests. The default is the right choice in most cases.
 
-Ractors in the same VM share the pauses of the GC and the limit on memory. Within one VM, a Ractor whose wait is over runs before one that keeps computing.
+Ractors in the same VM share the pauses of the GC and the limit on memory. Where all VMs take their memory from one heap of a fixed size, as on boards, a Ractor that took much of it is cleared away before `value` returns or others hear of its end. Within one VM, a Ractor whose wait is over runs before one that keeps computing.
 
 ## Waits that stop a shared VM
 
@@ -45,7 +45,5 @@ Ractor.new { PRICES["apple"]["yen"] }.value   # => 120
 ```
 
 A `Ractor::Table` is not a Hash. It never changes, and what you ask it for becomes an object at that moment. A Hash or an Array inside is a `Ractor::Table` again; `to_h` and `to_a` make ordinary ones. It can hold Hashes, Arrays, Strings, Symbols, Integers, Floats, `true`, `false` and `nil`. Anything else raises a `Ractor::Error` when you make the table. CRuby does not have this class: there, `Ractor.make_shareable` is enough.
-
-How long these take is in [Measurements](benchmarks.md#passing-a-large-table).
 
 A large constant of a class is copied once for each VM, when a Ractor there first reads it. A Ractor that never reads it takes no memory for it.

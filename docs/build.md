@@ -75,7 +75,7 @@ On 64 bits you can also choose `MRB_WORD_BOXING`, which stores each value in 8 b
 conf.cc.defines << "MRB_INT64" << "MRB_WORD_BOXING"
 ```
 
-Under the same conditions, an array of integers took 30% less memory and Hashes took 19% less. In exchange, arithmetic with integers that do not fit in 63 bits took about 1.9 times as long, and programs with AOT took 20 to 32% longer.
+Arrays and Hashes then take less memory. In exchange, arithmetic with integers that do not fit in 63 bits is slower, and so are programs with AOT.
 
 ## Add the other gems
 
@@ -148,10 +148,10 @@ node ../picoruby-ractor/test/wasm.mjs build/picoruby-wasm-test/bin/picoruby.js .
 
 | | One thread (default) | With threads (`RACTOR_WASM_THREADS=16`) |
 |---|---|---|
-| Whether computations run at the same time | No. They take turns | Yes. fib(30) four times went from 755 to 252 ms |
+| Whether computations run at the same time | No. They take turns | Yes |
 | HTTP headers that the page needs | None | `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy` |
 | While the main Ractor waits for another | The page keeps running | **The page stops** |
-| Number of Ractors | 1,000 take 32 MB in total | As many as there are threads. The 17th hangs |
+| Number of Ractors | Limited by the memory | As many as there are threads. One more hangs |
 
 - Even with one thread you can run many jobs side by side without stopping the page. Try this one first.
 - A Ractor cannot call JavaScript. Call it in the main Ractor, and send the results to other Ractors.

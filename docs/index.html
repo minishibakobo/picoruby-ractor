@@ -69,7 +69,7 @@ rake quality:test
 
 # lists what else you can run
 rake</code></pre>
-<p>On a machine with 4 cores, the first run takes about a minute, and a run after changes to a few C files about 10 seconds. Most of the time this is enough. The table in <a href="development.md">Working on this gem</a> says which tests to add for which change.</p>
+<p>The first run builds everything, and a later one only what changed. Most of the time this is enough. The table in <a href="development.md">Working on this gem</a> says which tests to add for which change.</p>
 
 <h2 id="shape">What it looks like while it runs</h2>
 <figure>
@@ -95,7 +95,7 @@ rake</code></pre>
 <li><b>The block is written out.</b> <code>reach_irep</code> in <code>code.c</code> reads the bytecode of the block, finds the constants, the classes and the methods added to built-in classes that it uses, and writes them to <code>exports</code>. An outer variable that cannot be used raises <code>Ractor::IsolationError</code> here. The block and the arguments become one message.</li>
 <li><b>A VM is chosen.</b> <code>ractor_guest_start</code> in <code>guest.c</code> decides which VM it goes to and tells that VM. If the VM is not running yet, <code>ractor_vm_open</code> in <code>vm.c</code> opens it.</li>
 <li><b>It starts to run.</b> The thread of a VM repeats <code>host_turn</code> in <code>guest.c</code> while there is something to do, and sleeps otherwise. <code>arrive</code> turns a Ractor that has come into a Task. In that Task, <code>__guest</code> in <code>mrblib/ractor.rb</code> reads the block and the arguments. Classes and constants are copied from <code>exports</code> into this VM when they are needed (<code>install</code> in <code>code.c</code>). Those that were copied before and are out of date are copied again when a new Ractor comes (<code>ractor_exports_refresh</code>).</li>
-<li><b>It ends.</b> The value of the block becomes a message. <code>ractor_end</code> in <code>ractor.c</code> stores it and wakes those who wait for it.</li>
+<li><b>It ends.</b> The value of the block becomes a message. <code>ractor_guest_end</code> in <code>guest.c</code> looks whether the Ractor took much of a heap that all VMs share: if so, its garbage is collected first. Then <code>ractor_end</code> in <code>ractor.c</code> stores the message and wakes those who wait for it.</li>
 <li><b>The value is received.</b> <code>value</code> waits for the end, and reads the message into its own VM (<code>ractor_message_take</code>).</li>
 </ol>
 <h3 id="waiting">Waiting, and waking others</h3>
@@ -176,13 +176,13 @@ rake</code></pre>
 
 <h2 id="after">After a change</h2>
 <p>Add tests to the <code>test/</code> of the gem. To run a single one, use <code>ruby test/each.rb -n NAME_OF_THE_TEST PATH_OF_PICORUBY</code>.</p>
-<p><a href="development.md">Working on this gem</a> has the tests to add for each kind of change, the tasks that measure again, how to make the lists and types again, how to move to another version of PicoRuby, and the known weaknesses.</p>
+<p><a href="development.md">Working on this gem</a> has the tests to add for each kind of change, how to measure, how to make the lists and types again, how to move to another version of PicoRuby, and the known weaknesses.</p>
 <p>If users will see a change in behavior, update these documents too.</p>
 <dl class="map">
 <div><dt>Behavior that differs from CRuby</dt><dd><a href="cruby.md">cruby.md</a>, and <a href="lint.md">lint.md</a> if the difference can be seen in the code</dd></div>
 <div><dt>Public methods and arguments</dt><dd>The comments in <code>mrblib/</code> and <code>sig/</code>. <a href="types.md">types.md</a> says how to read them</dd></div>
 <div><dt>Settings of the build config</dt><dd><a href="build.md">build.md</a> and <a href="design.md">design.md</a></dd></div>
-<div><dt>Speed and memory</dt><dd><a href="benchmarks.md">benchmarks.md</a> and <a href="guide.md">guide.md</a></dd></div>
+<div><dt>What is fast and what is not</dt><dd><a href="guide.md">guide.md</a>. Write the reasons there, not numbers: they change with the machine and the version</dd></div>
 <div><dt>Platforms, first steps, main limits</dt><dd><a href="../README.md">README.md</a> and <a href="../esp32/README.md">esp32/README.md</a>, <a href="../rp2350/README.md">rp2350/README.md</a></dd></div>
 </dl>
 </main>

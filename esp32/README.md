@@ -2,7 +2,7 @@
 
 > **For** users of this gem who want to try it on the ESP32-S3
 
-These steps add `picoruby-ractor` to [R2P2-ESP32](https://github.com/picoruby/R2P2-ESP32) and run it in the QEMU of ESP-IDF. We checked them on Ubuntu 24.04 with the versions in the commands below. The numbers in the table of memory are of a slightly older version of this gem. We have not tried a real board.
+These steps add `picoruby-ractor` to [R2P2-ESP32](https://github.com/picoruby/R2P2-ESP32) and run it in the QEMU of ESP-IDF. We checked them on Ubuntu 24.04 with the versions in the commands below. We have not tried a real board.
 
 GitHub and PyPI are enough. The steps also work where `components.espressif.com` and `dl.espressif.com` cannot be reached.
 
@@ -46,27 +46,20 @@ QEMU_LIMIT=400 ruby $R/test/each.rb -t 400 $R/test/qemu.sh   # all tests, with a
 COMPAT_LIMIT=60 ruby $R/compat/compare.rb $R/compat/probes.rb /path/to/ruby-4.1.0 $R/test/qemu.sh   # compares with CRuby, 60 seconds at most for each program
 ```
 
-- `test/qemu.rb` starts the chip with your program as `/home/app.rb`, and waits for a mark at its end or for a crash. The first run is slow because it writes `/bin` and so on; later runs take about 2 seconds.
+- `test/qemu.rb` starts the chip with your program as `/home/app.rb`, and waits for a mark at its end or for a crash. The first run is slow because it writes `/bin` and so on.
 - `gems.rb` adds the gems to the build that the config describes. Without `RACTOR_TESTS`, it adds `picoruby-ractor` alone. In a build config of your own, one line does that: `conf.gem gemdir: "/path/to/picoruby-ractor/gems/picoruby-ractor"`.
 
 ## Before you put it on a chip
 
 - **Handle SPI, I2C, UART, GPIO and the like in the main Ractor, and send only the results to other Ractors.** The gems for them are not registered as safe for Ractors (PicoRuby `bfe79ff`).
 - Heavy computation that you move to a Ractor runs on another core than the main Ractor.
-- How much memory you need depends a lot on the settings. We measured these values of the VM heap on 32-bit Linux.
-
-| Setting | Needed at the start | One waiting Ractor |
-|---|---|---|
-| Default (a VM for each Ractor) | nothing | about 100 KB |
-| `RACTOR_VMS=1` (all share one VM) | about 109 KB | about 1 to 1.5 KB |
-
-In addition, each VM uses 16 KB for the stack of its thread.
+- How much memory you need depends a lot on the settings. By default each Ractor has a VM of its own, for which the gem counts with 128 KB of the VM heap (`RACTOR_ROOM_VM`), and what the Ractor makes comes on top. With `RACTOR_VMS=1` there is one such VM for all, and a waiting Ractor takes a small part of that. In addition, each VM uses 16 KB for the stack of its thread.
 
 ## Things to watch out for
 
 - **Give the main task a stack of 32 KB** (`PICORB_TASK_STACK_SIZE=32768`). With the default of 8 KB, larger programs corrupted the heap even without Ractors.
 - After you change a setting with an environment variable, delete `components/picoruby-esp32/picoruby/build/esp32-picoruby` before you build again.
 - If you enlarge the app partition in `partitions.csv`, the chip no longer starts. The place of the storage area is fixed inside picoruby-littlefs (PicoRuby `bfe79ff`).
-- With `HEAP_SIZE` at 5 MB all tests pass, both with a VM for each Ractor and with `RACTOR_VMS=1`. `HEAP_SIZE` is for the VMs, and what they share takes the rest of the 8 MB: 4 MB and 6 MB were both too much for one of the two.
+- With `HEAP_SIZE` at 5 MB all tests pass, both with a VM for each Ractor and with `RACTOR_VMS=1`. `HEAP_SIZE` is for the VMs, and what they share takes the rest of the 8 MB, so a larger heap is not always better.
 - With a VM for each Ractor, one that starts while the heap is full waits until another one has ended and given its memory back. It does not wait for Ractors that wait themselves (for a message, a time or a socket), and after 10 seconds in which none has ended it goes on in any case. If there is still not enough memory, its `value` raises a `Ractor::RemoteError` with a `NoMemoryError` as its cause. A Ractor that never ends and never waits therefore delays the start of others by up to 10 seconds when memory is short: let it `sleep_ms` in its loop.
 - We have not tried a build with Wi-Fi, or a chip without PSRAM.

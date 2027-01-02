@@ -37,29 +37,29 @@ There are three rules to remember.
 - Strings and arrays in outer variables cannot be used directly (you get a `Ractor::IsolationError`). Pass them as arguments or with `<<`, and the Ractor gets a copy.
 - An exception raised in the block becomes a `Ractor::RemoteError` where you call `value`.
 
-**This is a prototype.** There are no versioned releases, and both the classes and the way you use them may change. This page and `docs/` describe the gem together with PicoRuby `bfe79ff`. We ran the tests with the gem of this commit on Linux (x86_64). The results for 32-bit Linux, wasm, macOS and the ESP32-S3, the comparison with CRuby and the measurements are from a slightly older version of the gem.
+**This is a prototype.** There are no versioned releases, and both the classes and the way you use them may change. This page and `docs/` describe the gem together with PicoRuby `bfe79ff`. [Where it runs](#where-it-runs) says what we checked on each platform.
 
 ## What it is good for
 
-- **Splitting heavy computation, such as summing up logs or converting images.** With 4 cores, it is about 2 to 4 times as fast as the same PicoRuby program without the split. As a starting point, split the work into as many parts as you have cores, and try it on parts that take tens of milliseconds or more. `Task` and `Thread`, which PicoRuby already has, do not make computation faster.
-- **Serving many connections at the same time, in a web server or over WebSocket.** With 1,000 waiting Ractors, the whole process takes about 8 MB. With the Ractors of CRuby 4.1.0 it takes about 54 MB.
+- **Splitting heavy computation, such as summing up logs or converting images.** As a starting point, split the work into as many parts as you have cores. Each part should take much longer than handing it over, which means a copy and waking another thread. `Task` and `Thread`, which PicoRuby already has, do not make computation faster.
+- **Serving many connections at the same time, in a web server or over WebSocket.** A waiting Ractor is small, because by default the Ractors share a few VMs.
 - **Computing in the background while the foreground stays responsive.**
 
 In these cases, something else fits better.
 
 - **You wait for a few dozen things and compute little**: the `Task` that PicoRuby already has is enough. [Which one to use](docs/guide.md) shows where the line is.
-- **Raw computing speed matters most**: when neither of them splits the work, CRuby is about 2 times as fast at simple arithmetic, and about 10 times as fast at work that mostly reads JSON.
+- **Raw computing speed matters most**: CRuby computes faster, most of all when it reads JSON. That code is written in Ruby in PicoRuby, and in C in CRuby.
 
 ## Where it runs
 
 | Platform | What we checked |
 |---|---|
-| Linux (x86_64) | All tests pass |
+| Linux (x86_64, also with 32 bits) | All tests pass |
 | Browsers and Node.js (wasm) | All tests that can run on wasm pass. It has one thread by default, so computation does not get faster |
-| ESP32-S3 (QEMU) | The examples run. One or two [tests do not pass](esp32/README.md#things-to-watch-out-for). Not tried on a real board |
+| ESP32-S3 (QEMU) | All tests that can run there pass, with [the settings of its page](esp32/README.md#things-to-watch-out-for). Not tried on a real board |
 | macOS (Apple silicon) | All tests pass on 27.3.1. The socket gem has not been tried |
 | Windows | Not tried |
-| Raspberry Pi Pico 2 W (RP2350) | The firmware [builds](rp2350/README.md). Whether it passes its check on a board is not known yet |
+| Raspberry Pi Pico 2 W (RP2350) | The firmware [builds](rp2350/README.md) and passes its check in an emulator. Whether it does on a board is not known yet |
 | Raspberry Pi Pico (RP2040) | Does not work. The part that adapts the gem to this board (its port) does not exist |
 
 **The PicoRuby that runs on mruby/c (FemtoRuby) is not supported.** This gem relies on each VM having its own memory and its own classes. Where VMs share them, and nothing protects them from being used at the same time, VMs cannot safely run in parallel. This is the case for the mruby/c in PicoRuby `bfe79ff`. Support for it is future work.
@@ -74,7 +74,7 @@ You need Git, CRuby (we used 3.3) and a C compiler (GCC on Linux, the Xcode comm
 sudo apt-get install git ruby rake gcc make
 ```
 
-Put this repository and PicoRuby side by side, and build. The downloads come to about 1 GB in total, and the build takes about a minute on a machine with 4 cores.
+Put this repository and PicoRuby side by side, and build. The downloads are large, as PicoRuby has many submodules.
 
 ```sh
 git clone https://github.com/minishibakobo/picoruby-ractor
@@ -107,7 +107,7 @@ These are the ones you are likely to meet first.
 - A Ractor cannot create a `Task` or a `Thread` (you get a `Ractor::Error`). Use `Ractor.new` instead.
 - Do not wait with `receive` or `value` inside the block of `Array.new(n) { }`, `Hash.new { }` or `sort { }`. Other Ractors may stop as well. Inside `each` or `map` you can wait.
 - By default, even an object frozen with `make_shareable` is copied each time you pass it. Passing a large table many times is slow.
-- To create hundreds of Ractors, create them from inside a Ractor. At the top level of the program (in the main Ractor), one `Ractor.new` can take several milliseconds. For just a few, this does not matter.
+- To create hundreds of Ractors, create them from inside a Ractor. In the main Ractor, each `Ractor.new` first looks whether a class or constant that the Ractors know has changed, and after a change it reads them again. For just a few, this does not matter.
 - To use sockets inside a Ractor, you need [a build with one more gem](docs/build.md#sockets-and-web-servers).
 
 What meets one of the conditions below cannot be used inside a Ractor. In the main Ractor it works as usual. The names are examples from `bfe79ff`, not a full list.
@@ -143,11 +143,10 @@ The classes of `active-object` and `pipeline` are not written here. These two ge
 | What each method does, and how types can find mistakes | [Types and method descriptions](docs/types.md) |
 | The build settings, the other gems, wasm | [Building](docs/build.md) |
 | How to choose the number of VMs and the memory settings | [What the settings change](docs/design.md) |
-| The numbers for speed and memory | [Measurements](docs/benchmarks.md) |
 
 ## Development
 
-If you want to change this gem, start at [docs/index.html](docs/index.html). It has a map of the code, the path that a Ractor takes through it, and the rules that must not be broken. GitHub shows the source of an HTML file, so clone the repository and open the page in a browser. How to run the tests and the measurements is in [docs/development.md](docs/development.md).
+If you want to change this gem, start at [docs/index.html](docs/index.html). It has a map of the code, the path that a Ractor takes through it, and the rules that must not be broken. GitHub shows the source of an HTML file, so clone the repository and open the page in a browser. How to run the tests and how to measure is in [docs/development.md](docs/development.md).
 
 ## License
 
