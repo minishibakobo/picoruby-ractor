@@ -28,7 +28,7 @@ Most of the time, `rake quality:test` is enough. It builds only what changed.
 | `safe_gems` in `mrbgem.rake` | `quality:lint` |
 | Any C code | `quality:asan` |
 | `src/table.c` | `quality:asan`, `quality:gc_stress`, `quality:tsan` |
-| `src/room.c` | `quality:settings`, and the tests in the [QEMU of the ESP32](../esp32/README.md) without `RACTOR_VMS`: it is there only where each Ractor has a VM of its own and all share a heap of a fixed size |
+| `src/room.c` | `quality:settings` (its `bits32-own` build), and the tests in the [QEMU of the ESP32](../esp32/README.md) without `RACTOR_VMS`: it is there only where each Ractor has a VM of its own and all share a heap of a fixed size |
 | `src/message.c`, `src/code.c`, and any C code that makes an object while it holds another new one | `quality:asan`, `quality:gc_stress` |
 | Anything that concerns wasm | `quality:wasm` |
 | Behavior that differs between platforms | `quality:lint` |
@@ -48,7 +48,7 @@ A test that cannot run on a platform skips itself with `skip "reason"`. A test t
 
 `quality:asan` fails in the same way when a report is new. Known is one of PicoRuby's compiler (`bfe79ff`), in `compile.c` and `prism.c`: any `eval` of a String in a method or a block copies an empty name from or to NULL. It comes without this gem too. You can see it with `def w = eval("1")` and `w`.
 
-`quality:gc_stress` finds objects that are not protected from the GC. It runs a full GC at every allocation. The `bits32` build of `quality:settings`, with its small heap, finds them faster if the GC happens to run in the right place, but it misses those that break only while memory grows. What `bits32` is for is the behavior when memory runs out.
+`quality:gc_stress` finds objects that are not protected from the GC. It runs a full GC at every allocation. The `bits32` build of `quality:settings`, with its small heap, finds them faster if the GC happens to run in the right place, but it misses those that break only while memory grows. What `bits32` and `bits32-own` are for is the behavior when memory runs out, the second with a VM for each Ractor, as on the ESP32.
 
 `quality:compat` runs 207 small programs on CRuby and on this gem, and prints each one whose result differs. It is not a tool to check your own app. That is the [lint](lint.md).
 
@@ -96,12 +96,14 @@ for t in test settings lint compat types wasm asan tsan gc_stress; do
 done
 ```
 
-Read the log of each that does not end with 0. `bits32`, the last build of `quality:settings`, does not exist on a Mac, as macOS has no 32-bit programs: an error there, after the six builds before it have passed, is expected. To have the allocator of the boards checked all the same:
+Read the log of each that does not end with 0. `bits32` and `bits32-own`, the last builds of `quality:settings`, do not exist on a Mac, as macOS has no 32-bit programs: an error there, after the six builds before them have passed, is expected. To have the allocator of the boards checked all the same, with shared VMs and with a VM for each Ractor:
 
 ```sh
 cd ../picoruby
 RACTOR_ALLOC=estalloc RACTOR_TARGET=estalloc MRUBY_CONFIG="$PWD/../picoruby-ractor/build_config/host.rb" rake all
 sh ../picoruby-ractor/test/run.sh build/estalloc/bin/picoruby
+RACTOR_VMS=0 RACTOR_ALLOC=estalloc RACTOR_TARGET=estalloc-own MRUBY_CONFIG="$PWD/../picoruby-ractor/build_config/host.rb" rake all
+sh ../picoruby-ractor/test/run.sh build/estalloc-own/bin/picoruby
 ```
 
 Then measure as in the section before this one, with nothing else running and the power connected. Three things are to be looked at: `new` and `constant` are to be as fast as on `6ef2acf`, `trip` and `pair` are to be as fast as there, and with `RACTOR_ALLOC=estalloc` in both builds and `-c memory`, the new one is to take less time than `2764279`. For the last one, leave out `RACTOR_WEB=1`.

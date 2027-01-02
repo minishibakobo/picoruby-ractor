@@ -18,6 +18,7 @@ BUILDS = {
   'web' => { 'RACTOR_WEB' => '1' },
   'web-tasks' => { 'RACTOR_WEB' => 'tasks' }, # without the gem of examples/picobrick-ractor
   'bits32' => { 'RACTOR_BITS' => '32', 'RACTOR_ALLOC' => 'estalloc', 'RACTOR_VMS' => '1' },
+  'bits32-own' => { 'RACTOR_BITS' => '32', 'RACTOR_ALLOC' => 'estalloc', 'RACTOR_VMS' => '0' }, # as on the ESP32
   'asan' => { 'RACTOR_VMS' => '2', 'RACTOR_SANITIZE' => 'address,undefined' },
   'tsan' => { 'RACTOR_VMS' => '2', 'RACTOR_WEB' => '1', 'RACTOR_SANITIZE' => 'thread' },
   # without MRB_DEBUG mruby runs the GC where an object is made, but not where memory grows
@@ -57,7 +58,7 @@ namespace :quality do
   task(:test) { tests('ractor') }
 
   desc 'The tests with other settings of the VMs and of moves, with sockets and with 32 bits (needs gcc-multilib)'
-  task(:settings) { %w[own-vm one-vm fast-moves word web bits32].each { |name| tests(name) } }
+  task(:settings) { %w[own-vm one-vm fast-moves word web bits32 bits32-own].each { |name| tests(name) } }
 
   desc 'The tests on wasm, with Node.js (needs emcc in PATH)'
   task wasm: 'wasm:build' do
