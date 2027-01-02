@@ -9,11 +9,12 @@ load "#{MRUBY_ROOT}/build_config/#{name}.rb"
 
 # With all gems of PicoRuby's config, the main VM takes 278 of the 394 KB before a program runs, and the VM of the
 # Ractors about 100: what is left is too little. These are for sound, MIDI, keyboards, Bluetooth,
-# screens, HTTP, MQTT and the like.
-LEAVE_OUT = ENV.fetch('RACTOR_LEAVE_OUT', %w[
+# screens, HTTP, MQTT and the like. Ract takes about 100 KB more, so the network goes too where it comes in.
+WITH_RACT = %w[drb net-websocket net-ntp network socket mbedtls cyw43 marshal yaml dfu picomodem].freeze
+LEAVE_OUT = ENV.fetch('RACTOR_LEAVE_OUT', [*%w[
   midibase midibase-looper midibase-mml psg uart-midi usb-cdc-midi keyboard keyboard_matrix usb-hid ble ble-uart
   shinonome bdffont karmatic_arcade terminus rapicco vim vram benchmark logger jwt net-mqtt net-http uri
-].join(' ')).split.map { |gem| "picoruby-#{gem}" }
+], *(WITH_RACT if ENV['PICORUBY_RACT'])].join(' ')).split.map { |gem| "picoruby-#{gem}" }
 
 MRuby::CrossBuild.new(name) do |conf|
   conf.cc.defines << 'RACTOR_ERRNO_ALL' if ENV['RACTOR_ERRNO'] == 'all' # closed in the Ractors, for about 30 KB of RAM

@@ -127,9 +127,20 @@ void
 ractor_export_begin(void)
 {
   strmap_clear(&ractor_vm_now->exported, NULL);
+  ractor_vm_now->in_round = true;
+  ractor_vm_now->looked = false;
 }
 
 /* ---- names ---- */
+
+/* "A::B::C": the place of the last "::", or NULL. */
+static const char *
+last_sep(const char *path)
+{
+  const char *at = NULL;
+  for (const char *p = path; (p = strstr(p, "::")); p += 2) at = p;
+  return at;
+}
 
 /* A class without a name, Class.new or Struct.new(:a), goes by a number: "\1" "12". It stays for as long as
  * the VM does, so that the number finds it. */
@@ -274,6 +285,7 @@ static void export_patch(struct reach *s, mrb_sym name);
 static void patch_export(mrb_state *mrb, const char *key, struct RClass *c, mrb_sym name, mrb_method_t m);
 static mrb_value install(mrb_state *mrb, const char *key);
 static bool isolated_p(ractor_message *m);
+static void export_again(mrb_state *mrb, const char *key, size_t len);
 
 static void
 problem(struct reach *s, struct RClass *c, mrb_value mesg)
@@ -1088,6 +1100,29 @@ class_body(writer *w, void *ud)
   w_u8(w, 0);
 }
 
+static struct RClass *
+class_if_there(mrb_state *mrb, mrb_sym name)
+{
+  mrb_value top = mrb_obj_value(mrb->object_class);
+  return mrb_const_defined_at(mrb, top, name) ? mrb_class_ptr(mrb_const_get(mrb, top, name)) : NULL;
+}
+
+/* The builtin classes that programs extend. */
+#define PATCH_ROOTS 13
+static void
+patch_roots(mrb_state *mrb, struct RClass *roots[PATCH_ROOTS])
+{
+  struct RClass *const all[PATCH_ROOTS] = {
+    mrb->object_class, mrb->string_class, mrb->array_class, mrb->hash_class, mrb->integer_class,
+#ifndef MRB_NO_FLOAT
+    mrb->float_class,
+#endif
+    mrb->symbol_class, mrb->nil_class, mrb->range_class, mrb->proc_class, mrb->eException_class,
+    class_if_there(mrb, MRB_SYM(TCPSocket)), class_if_there(mrb, MRB_SYM(TCPServer)) /* and so IO */
+  };
+  memcpy(roots, all, sizeof(all));
+}
+
 static int
 stamp_method(mrb_state *mrb, mrb_sym name, mrb_method_t m, void *ud)
 {
@@ -1112,6 +1147,272 @@ as_exported_p(mrb_state *mrb, const char *path, struct RClass *c)
   return false;
 }
 
+/* ---- whether anything has changed since the last round ----
+ *
+ * A round exports all that its code reaches, and what that reaches, for any of it may have changed. With many classes this
+ * takes long (on a board, half a second for those of Ract), and mostly nothing has changed. So a number is made of what
+ * the exports were made from, and as long as it stays the same a class that is there is not looked at again. The number is
+ * made when a round comes to the first such class: a Ractor that needs none does not pay for it.
+ *
+ * It counts methods by their address. So that no other can get the address of one that is gone, the objects are kept. */
+struct look { uint64_t h; mrb_value objects; };
+
+static void
+look_add(struct look *l, uintptr_t v)
+{
+  l->h = (l->h ^ v) * 1099511628211u;
+  l->h ^= l->h >> 32;
+}
+
+static void
+look_value(mrb_state *mrb, struct look *l, mrb_value v, bool shareable)
+{
+  look_add(l, mrb_type(v));
+  switch (mrb_type(v)) {
+  case MRB_TT_FALSE: look_add(l, mrb_nil_p(v)); return;
+  case MRB_TT_TRUE: case MRB_TT_UNDEF: return;
+  case MRB_TT_INTEGER: look_add(l, (uintptr_t)mrb_integer(v)); return;
+  case MRB_TT_SYMBOL: look_add(l, mrb_symbol(v)); return;
+  case MRB_TT_CPTR: look_add(l, (uintptr_t)mrb_cptr(v)); return;
+#ifndef MRB_NO_FLOAT
+  case MRB_TT_FLOAT: {
+    mrb_float f = mrb_float(v);
+    uint32_t part[sizeof(f) / sizeof(uint32_t)];
+    memcpy(part, &f, sizeof(part));
+    for (size_t i = 0; i < sizeof(part) / sizeof(part[0]); i++) look_add(l, part[i]);
+    return;
+  }
+#endif
+  case MRB_TT_CLASS: case MRB_TT_MODULE: case MRB_TT_SCLASS:
+    look_add(l, (uintptr_t)mrb_ptr(v));
+    return;
+  default:
+    look_add(l, (uintptr_t)mrb_ptr(v));
+    if (shareable) look_add(l, ractor_shareable_p(mrb, v));
+    mrb_ary_push(mrb, l->objects, v);
+  }
+}
+
+static int
+look_var(mrb_state *mrb, mrb_sym name, mrb_value v, void *ud)
+{
+  look_add(ud, name);
+  look_value(mrb, ud, v, true);
+  return 0;
+}
+
+static int
+look_top(mrb_state *mrb, mrb_sym name, mrb_value v, void *ud)
+{
+  look_add(ud, name);
+  look_value(mrb, ud, v, false);
+  return 0;
+}
+
+static int
+look_method(mrb_state *mrb, mrb_sym name, mrb_method_t m, void *ud)
+{
+  struct look *l = ud;
+  look_add(l, name);
+  look_add(l, m.flags);
+  if (MRB_METHOD_UNDEF_P(m)) return 0;
+  if (MRB_METHOD_FUNC_P(m)) {
+    look_add(l, (uintptr_t)MRB_METHOD_FUNC(m));
+    return 0;
+  }
+  const struct RProc *p = MRB_METHOD_PROC(m);
+  if (MRB_PROC_ALIAS_P(p)) { /* it holds a name, and what that one stands for is counted too */
+    look_add(l, p->body.mid);
+    look_add(l, (uintptr_t)MRB_PROC_TARGET_CLASS(p));
+    return 0;
+  }
+  if (!MRB_PROC_CFUNC_P(p) && (p->body.irep->flags & MRB_IREP_STATIC) == MRB_IREP_STATIC && !MRB_PROC_ENV_P(p)) {
+    look_add(l, (uintptr_t)p->body.irep); /* in the program itself: it stays */
+    return 0;
+  }
+  look_add(l, (uintptr_t)p);
+  mrb_ary_push(mrb, l->objects, mrb_obj_value((void *)p));
+  struct REnv *e = MRB_PROC_ENV_P(p) ? MRB_PROC_ENV(p) : NULL;
+  for (mrb_int i = 0; e && i < MRB_ENV_LEN(e); i++) look_value(mrb, l, e->stack[i], true);
+  return 0;
+}
+
+/* The methods of a class, and which classes and modules come after it. */
+static void
+look_class(mrb_state *mrb, struct look *l, struct RClass *c)
+{
+  look_add(l, (uintptr_t)c);
+  mrb_mt_foreach(mrb, c, look_method, l);
+  for (struct RClass *k = c->super; k; k = k->super) {
+    look_add(l, (uintptr_t)(k->tt == MRB_TT_ICLASS ? k->c : k));
+    if (k->tt == MRB_TT_ICLASS && (k->flags & MRB_FL_CLASS_IS_ORIGIN)) mrb_mt_foreach(mrb, k, look_method, l);
+  }
+}
+
+/* What a name of an export stands for now. */
+static bool
+export_value(mrb_state *mrb, const char *key, size_t len, mrb_value *v)
+{
+  if (*key == '\1') {
+    struct strmap_entry *e = strmap_find(&ractor_vm_now->nameless, key);
+    if (e) *v = mrb_obj_value((struct RClass *)e->val);
+    return e != NULL;
+  }
+  *v = mrb_obj_value(mrb->object_class);
+  for (const char *p = key, *end = key + len; p < end;) {
+    const char *sep = strstr(p, "::");
+    size_t n = sep && sep < end ? (size_t)(sep - p) : (size_t)(end - p);
+    mrb_sym name = mrb_intern_check(mrb, p, n);
+    if (mrb_type(*v) != MRB_TT_CLASS && mrb_type(*v) != MRB_TT_MODULE) return false;
+    if (name == 0 || !mrb_const_defined_at(mrb, *v, name)) return false;
+    *v = mrb_const_get(mrb, *v, name);
+    p += n + 2;
+  }
+  return true;
+}
+
+/* The key at a place of the table, for the others may add to it meanwhile; 0 where there is none, -1 when it is too long. */
+#define KEY_MAX 128
+static int
+export_key_at(size_t i, char *key)
+{
+  int n = 0;
+  ractor_mutex_lock(&exports_mutex);
+  if (i < exports.cap && exports.tab[i].key) {
+    size_t len = strlen(exports.tab[i].key);
+    n = len < KEY_MAX ? (int)len : -1;
+    if (n > 0) memcpy(key, exports.tab[i].key, len + 1);
+  }
+  ractor_mutex_unlock(&exports_mutex);
+  return n;
+}
+
+static size_t
+exports_count(size_t *cap)
+{
+  ractor_mutex_lock(&exports_mutex);
+  size_t n = exports.n;
+  if (cap) *cap = exports.cap;
+  ractor_mutex_unlock(&exports_mutex);
+  return n;
+}
+
+static void
+look(mrb_state *mrb, struct look *l)
+{
+  *l = (struct look){ 14695981039346656037u, mrb_ary_new(mrb) };
+  struct RClass *roots[PATCH_ROOTS];
+  patch_roots(mrb, roots);
+  for (int i = 0; i < PATCH_ROOTS; i++) {
+    for (struct RClass *k = roots[i]; k && (i == 0 || k != mrb->object_class); k = k->super) {
+      look_add(l, (uintptr_t)(k->tt == MRB_TT_ICLASS ? k->c : k));
+      mrb_mt_foreach(mrb, k, look_method, l);
+    }
+  }
+  mrb_iv_foreach(mrb, mrb_obj_value(mrb->object_class), look_top, l);
+  size_t cap;
+  exports_count(&cap);
+  for (size_t i = 0; i < cap; i++) {
+    char key[KEY_MAX];
+    int n = export_key_at(i, key);
+    mrb_value v;
+    if (n <= 0 || strchr(key, '#') || !export_value(mrb, key, (size_t)n, &v)) continue;
+    int ai = mrb_gc_arena_save(mrb);
+    if (mrb_type(v) == MRB_TT_CLASS || mrb_type(v) == MRB_TT_MODULE) {
+      struct RClass *c = mrb_class_ptr(v);
+      look_class(mrb, l, c);
+      if (c->c) look_class(mrb, l, c->c);
+      mrb_iv_foreach(mrb, v, look_var, l);
+    }
+    else {
+      look_value(mrb, l, v, true);
+    }
+    mrb_gc_arena_restore(mrb, ai);
+  }
+}
+
+static bool
+as_before_p(mrb_state *mrb)
+{
+  ractor_vm *vm = ractor_vm_now;
+  if (!vm->stamped || exports_count(NULL) != vm->stamped_n) return false;
+  int ai = mrb_gc_arena_save(mrb);
+  struct look l;
+  look(mrb, &l);
+  mrb_gc_arena_restore(mrb, ai);
+  return l.h == vm->stamp;
+}
+
+/* Whether a class is there for the Ractors as it is now. */
+static bool
+export_stands(mrb_state *mrb, const char *path)
+{
+  ractor_vm *vm = ractor_vm_now;
+  if (!vm->main || strmap_find(&vm->exported, path)) return false;
+  if (vm->in_round) {
+    if (!vm->looked) {
+      vm->same = as_before_p(mrb);
+      vm->looked = true;
+    }
+    if (!vm->same) return false;
+  }
+  struct export *x = export_get(path);
+  if (x == NULL) return false;
+  export_release(x);
+  if (strmap_put(&vm->exported, path) == NULL) RACTOR_OOM(mrb);
+  return true;
+}
+
+/* When something has changed, the round has exported what its own code reaches. The rest follows here, so that the number
+ * stands for all. */
+static mrb_value
+round_end(mrb_state *mrb, void *ud)
+{
+  (void)ud;
+  ractor_vm *vm = ractor_vm_now;
+  size_t cap, n = exports_count(&cap);
+  int ai = mrb_gc_arena_save(mrb);
+  bool all = !(vm->looked && vm->same);
+  for (size_t i = 0; all && i < cap; i++) {
+    char key[KEY_MAX];
+    int len = export_key_at(i, key);
+    if (len < 0) return mrb_false_value(); /* too long to ask for: each round exports all, as if this were not here */
+    if (len == 0 || strmap_find(&vm->exported, key)) continue;
+    export_again(mrb, key, (size_t)len);
+    mrb_gc_arena_restore(mrb, ai);
+    size_t now = exports_count(&cap);
+    if (now != n) { /* it led to more, and the table may have moved */
+      n = now;
+      i = (size_t)-1;
+    }
+  }
+  struct look l;
+  look(mrb, &l);
+  mrb_gc_register(mrb, l.objects);
+  if (vm->stamped_n > 0) mrb_gc_unregister(mrb, vm->stamped_objects);
+  vm->stamped_objects = l.objects;
+  vm->stamp = l.h;
+  vm->stamped_n = n;
+  return mrb_true_value();
+}
+
+/* Ends what ractor_export_begin began. An error in here only means that the next round exports all. */
+void
+ractor_export_end(mrb_state *mrb)
+{
+  ractor_vm *vm = ractor_vm_now;
+  if (!vm->main || !vm->in_round) return;
+  size_t n = exports_count(NULL);
+  if (n > 0 && !(vm->stamped && n == vm->stamped_n && (!vm->looked || vm->same))) {
+    mrb_bool error = FALSE;
+    int ai = mrb_gc_arena_save(mrb);
+    mrb_value done = mrb_protect_error(mrb, round_end, NULL, &error);
+    vm->stamped = !error && mrb_true_p(done);
+    mrb_gc_arena_restore(mrb, ai);
+  }
+  vm->in_round = false;
+}
+
 /* A class leads to others, and these to more. Each is written when the one before it is done: inside each other, what all
  * of them have half written would be in memory at once. */
 static mrb_value
@@ -1132,7 +1433,7 @@ void
 ractor_class_export(mrb_state *mrb, struct RClass *c)
 {
   const char *path = path_of(mrb, c);
-  if (ractor_builtin_p(mrb, path) || !export_due(mrb, path) || as_exported_p(mrb, path, c)) return;
+  if (ractor_builtin_p(mrb, path) || export_stands(mrb, path) || !export_due(mrb, path) || as_exported_p(mrb, path, c)) return;
   ractor_vm *vm = ractor_vm_now;
   if (vm->to_export_n == vm->to_export_cap) {
     size_t cap = vm->to_export_cap ? vm->to_export_cap * 2 : 16;
@@ -1209,28 +1510,15 @@ export_const(mrb_state *mrb, struct RClass *owner, mrb_sym name, mrb_value v)
   export_put(mrb, key, ractor_message_build(mrb, false, isolated_body, &k));
 }
 
-static struct RClass *
-class_if_there(mrb_state *mrb, mrb_sym name)
-{
-  mrb_value top = mrb_obj_value(mrb->object_class);
-  return mrb_const_defined_at(mrb, top, name) ? mrb_class_ptr(mrb_const_get(mrb, top, name)) : NULL;
-}
-
 /* A method that Ruby code added to a builtin class. The bytecode names it but not its receiver, so it is
  * looked for in the classes that programs extend. */
 static void
 export_patch(struct reach *s, mrb_sym name)
 {
   mrb_state *mrb = s->mrb;
-  struct RClass *const roots[] = {
-    mrb->object_class, mrb->string_class, mrb->array_class, mrb->hash_class, mrb->integer_class,
-#ifndef MRB_NO_FLOAT
-    mrb->float_class,
-#endif
-    mrb->symbol_class, mrb->nil_class, mrb->range_class, mrb->proc_class, mrb->eException_class,
-    class_if_there(mrb, MRB_SYM(TCPSocket)), class_if_there(mrb, MRB_SYM(TCPServer)) /* and so IO */
-  };
-  for (size_t i = 0; i < sizeof(roots) / sizeof(roots[0]); i++) {
+  struct RClass *roots[PATCH_ROOTS];
+  patch_roots(mrb, roots);
+  for (int i = 0; i < PATCH_ROOTS; i++) {
     struct RClass *c = roots[i];
     if (c == NULL) continue;
     mrb_method_t m = mrb_method_search_vm(mrb, &c, name);
@@ -1264,6 +1552,32 @@ patch_export(mrb_state *mrb, const char *key, struct RClass *c, mrb_sym name, mr
 {
   struct patch k = { c, name, m };
   export_put(mrb, key, ractor_message_build(mrb, false, patch_body, &k));
+}
+
+/* Exports what has this name once more, as it is now. What is gone stays with the Ractors as it was. */
+static void
+export_again(mrb_state *mrb, const char *key, size_t len)
+{
+  const char *method = strchr(key, '#'), *sep = last_sep(key);
+  mrb_value v;
+  if (!export_value(mrb, key, method ? (size_t)(method - key) : len, &v)) return;
+  bool class_p = mrb_type(v) == MRB_TT_CLASS || mrb_type(v) == MRB_TT_MODULE;
+  if (method) {
+    if (!class_p) return;
+    struct RClass *c = mrb_class_ptr(v);
+    mrb_sym name = mrb_intern_cstr(mrb, method + 1);
+    mrb_method_t m = mrb_method_search_vm(mrb, &c, name);
+    if (MRB_METHOD_UNDEF_P(m) || (MRB_METHOD_CFUNC_P(m) && !attr_method_p(m)) || !export_due(mrb, key)) return;
+    patch_export(mrb, key, mrb_class_ptr(v), name, m);
+    return;
+  }
+  if (*key == '\1') {
+    ractor_class_export(mrb, mrb_class_ptr(v));
+    return;
+  }
+  mrb_value owner = mrb_obj_value(mrb->object_class);
+  if (sep && !export_value(mrb, key, (size_t)(sep - key), &owner)) return;
+  export_const(mrb, mrb_class_ptr(owner), mrb_intern_cstr(mrb, sep ? sep + 2 : key), v);
 }
 
 /* ---- classes: reading ---- */
@@ -1345,15 +1659,6 @@ r_methods(reader *r, struct RClass *c)
     mrb_gc_arena_restore(mrb, ai);
   }
   *r_scopes(r) = outer_scopes;
-}
-
-/* "A::B::C": the place of the last "::", or NULL. */
-static const char *
-last_sep(const char *path)
-{
-  const char *at = NULL;
-  for (const char *p = path; (p = strstr(p, "::")); p += 2) at = p;
-  return at;
 }
 
 /* The class or module that the rest of the message fills: the one that is there, or a new one. */

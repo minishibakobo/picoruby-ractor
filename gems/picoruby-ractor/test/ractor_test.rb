@@ -707,6 +707,65 @@ class RactorTest < Picotest::Test
     assert_equal Ractor::Error, error_of { Ractor.new { Ractor.pause { } }.value }.cause.class
   end
 
+  # What a Ractor sees of the main one's classes is how they are when it starts, however they have changed
+
+  class Changing
+    NAMES = ["a"]
+    def self.names = NAMES
+    def value = 1
+    def later = Later.new.to_s + "x"
+    def patched = "ab".ractor_test_twice
+  end
+
+  def seen(&block) = Ractor.new(&block).value
+
+  def test_a_class_that_changes_between_two_ractors
+    assert_equal [1, 1], [seen { Changing.new.value }, seen { Changing.new.value }]
+    (2..12).each do |n| # a method that is gone leaves its place in memory to the next
+      Changing.class_eval { define_method(:value) { n } }
+      GC.start
+      Changing.class_eval { remove_method(:value) }
+      GC.start
+      Changing.class_eval { define_method(:value) { n * 10 } }
+      assert_equal n * 10, seen { Changing.new.value }
+      assert_equal n * 10, seen { Changing.new.value }
+    end
+  end
+
+  def test_a_constant_that_becomes_shareable_where_it_is
+    assert_true error_of { seen { Changing.names } }.is_a?(Ractor::RemoteError)
+    Ractor.make_shareable(Changing::NAMES)
+    assert_equal ["a"], seen { Changing.names }
+    Changing.send(:remove_const, :NAMES)
+    Changing.const_set(:NAMES, Ractor.make_shareable(["b"]))
+    assert_equal ["b"], seen { Changing.names }
+  end
+
+  def test_what_a_class_reaches_comes_later
+    assert_true error_of { seen { Changing.new.later } }.is_a?(Ractor::RemoteError)
+    assert_true error_of { seen { Changing.new.patched } }.is_a?(Ractor::RemoteError)
+    Changing.const_set(:Later, Class.new { def to_s = "later" })
+    String.class_eval { def ractor_test_twice = self * 2 }
+    assert_equal "laterx", seen { Changing.new.later }
+    assert_equal "abab", seen { Changing.new.patched }
+    String.class_eval { def ractor_test_twice = self + "!" }
+    assert_equal "ab!", seen { Changing.new.patched }
+  end
+
+  def test_a_module_and_a_change_that_a_round_does_not_come_to
+    other = Module.new { def value = :module }
+    assert_equal 5, seen { Aside.new.value }
+    Aside.class_eval { def value = 6 }
+    seen { Changing.new.class } # this round reaches the one class and not the other
+    assert_equal 6, seen { Aside.new.value }
+    Aside.prepend(other)
+    assert_equal :module, seen { Aside.new.value }
+  end
+
+  class Aside
+    def value = 5
+  end
+
   def test_garbage_is_collected_while_the_main_ractor_waits
     GC.start
     GC.scheduler_driven = true

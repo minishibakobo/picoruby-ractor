@@ -155,6 +155,11 @@ typedef struct ractor_vm {
   struct RClass **to_export;  /* those that the class which is being exported has led to (code.c) */
   size_t to_export_n, to_export_cap;
   bool exporting;
+  /* the main VM's: whether its classes are as they were when all of them were exported (code.c) */
+  bool in_round, stamped, looked, same;
+  uint64_t stamp;
+  size_t stamped_n;              /* how many exports there were */
+  mrb_value stamped_objects;
   struct RClass *open;           /* Errno, where RACTOR_ERRNO_OPEN */
   struct RObject *signal_raised; /* for ractor_again to raise */
   bool main;
@@ -227,6 +232,7 @@ void ractor_views_close(ractor_vm *vm);
 mrb_value ractor_const_missing(mrb_state *mrb, mrb_value mod);
 /* The classes known from now on are read again from this VM. */
 void ractor_export_begin(void);
+void ractor_export_end(mrb_state *mrb);
 char *ractor_class_path(mrb_state *mrb, struct RClass *c); /* its name between VMs; ractor_free it */
 
 /* Closes a class to the code that runs in a Ractor's VM, after this gem has changed it. */
